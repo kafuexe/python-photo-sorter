@@ -1,7 +1,7 @@
 """Threaded reading with real video files and the real pymediainfo library."""
 import os
 import shutil
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -82,10 +82,17 @@ def test_copy_and_move_match_one_thread(tmp_path, action):
     assert outcomes[0] == outcomes[1]
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Known bug: PyMediaInfoHandler looks up 'Encoded_Date' and similar, "
-    "but pymediainfo names them 'encoded_date', so recording dates are never read"
-))
-def test_recording_date_is_read_from_a_real_video():
-    clip = next(c for c in CLIPS if c.suffix == ".mp4")
-    assert PyMediaInfoHandler().extract_metadata(clip) == {"date": datetime(2021, 3, 4, 12)}
+# ffmpeg stores no recording date in its AVI output.
+@pytest.mark.parametrize("clip", [c for c in CLIPS if c.suffix != ".avi"], ids=lambda c: c.suffix)
+def test_recording_date_is_read_from_a_real_video(clip, tmp_path):
+    copy = Path(shutil.copyfile(clip, tmp_path / clip.name))
+    os.utime(copy, (FILE_TIME, FILE_TIME))
+    recorded = datetime(2021, 3, 4, 12, tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+    assert PyMediaInfoHandler().extract_metadata(copy) == {"date": recorded}
+
+
+def test_video_without_a_recording_date_uses_its_modification_time(tmp_path):
+    clip = next(c for c in CLIPS if c.suffix == ".avi")
+    copy = Path(shutil.copyfile(clip, tmp_path / clip.name))
+    os.utime(copy, (FILE_TIME, FILE_TIME))
+    assert PyMediaInfoHandler().extract_metadata(copy) == {"date": datetime.fromtimestamp(FILE_TIME)}
