@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 import sys
@@ -6,6 +6,11 @@ import sys
 import pytest
 
 from src.handlers.pymediainfo_handler import PyMediaInfoHandler
+
+
+def local(*parts):
+    """The local wall-clock time of a UTC moment, whatever zone the tests run in."""
+    return datetime(*parts, tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
 
 
 class MockTrack:
@@ -85,7 +90,7 @@ class TestPyMediaInfoAvailability:
 class TestPyMediaInfoDateExtraction:
     def test_extracts_date_from_tagged_date(self, mock_pymediainfo, handler):
         mock_pymediainfo.MediaInfo.parse.return_value = MockMediaInfo(
-            [MockTrack("General", Tagged_Date="2024-06-15 14:30:00")]
+            [MockTrack("General", tagged_date="2024-06-15 14:30:00")]
         )
 
         with patch.dict(sys.modules, {"pymediainfo": mock_pymediainfo}):
@@ -94,7 +99,7 @@ class TestPyMediaInfoDateExtraction:
 
     def test_extracts_date_from_encoded_date(self, mock_pymediainfo, handler):
         mock_pymediainfo.MediaInfo.parse.return_value = MockMediaInfo(
-            [MockTrack("General", Encoded_Date="2023-03-10 08:00:00")]
+            [MockTrack("General", encoded_date="2023-03-10 08:00:00")]
         )
 
         with patch.dict(sys.modules, {"pymediainfo": mock_pymediainfo}):
@@ -103,7 +108,7 @@ class TestPyMediaInfoDateExtraction:
 
     def test_extracts_date_from_file_modified_date(self, mock_pymediainfo, handler):
         mock_pymediainfo.MediaInfo.parse.return_value = MockMediaInfo(
-            [MockTrack("General", File_Modified_Date="2020-01-01 00:00:00")]
+            [MockTrack("General", file_last_modification_date="2020-01-01 00:00:00")]
         )
 
         with patch.dict(sys.modules, {"pymediainfo": mock_pymediainfo}):
@@ -115,9 +120,9 @@ class TestPyMediaInfoDateExtraction:
             [
                 MockTrack(
                     "General",
-                    Tagged_Date="2024-01-01 00:00:00",
-                    Encoded_Date="2025-01-01 00:00:00",
-                    File_Modified_Date="2026-01-01 00:00:00",
+                    tagged_date="2024-01-01 00:00:00",
+                    encoded_date="2025-01-01 00:00:00",
+                    file_last_modification_date="2026-01-01 00:00:00",
                 )
             ]
         )
@@ -131,8 +136,8 @@ class TestPyMediaInfoDateExtraction:
             [
                 MockTrack(
                     "General",
-                    Encoded_Date="2025-01-01 00:00:00",
-                    File_Modified_Date="2026-01-01 00:00:00",
+                    encoded_date="2025-01-01 00:00:00",
+                    file_last_modification_date="2026-01-01 00:00:00",
                 )
             ]
         )
@@ -142,24 +147,24 @@ class TestPyMediaInfoDateExtraction:
         assert result["date"] == datetime(2025, 1, 1)
 
 
-class TestPyMediaInfoUTCPrefix:
-    def test_strips_utc_prefix_from_tagged_date(self, mock_pymediainfo, handler):
+class TestPyMediaInfoUTC:
+    def test_converts_utc_tagged_date_to_local(self, mock_pymediainfo, handler):
         mock_pymediainfo.MediaInfo.parse.return_value = MockMediaInfo(
-            [MockTrack("General", Tagged_Date="UTC 2024-06-15 14:30:00")]
+            [MockTrack("General", tagged_date="UTC 2024-06-15 14:30:00")]
         )
 
         with patch.dict(sys.modules, {"pymediainfo": mock_pymediainfo}):
             result = handler.extract_metadata(Path("video.mp4"))
-        assert result["date"] == datetime(2024, 6, 15, 14, 30, 0)
+        assert result["date"] == local(2024, 6, 15, 14, 30)
 
-    def test_strips_utc_prefix_from_encoded_date(self, mock_pymediainfo, handler):
+    def test_converts_utc_encoded_date_to_local(self, mock_pymediainfo, handler):
         mock_pymediainfo.MediaInfo.parse.return_value = MockMediaInfo(
-            [MockTrack("General", Encoded_Date="UTC 2023-12-25 10:00:00")]
+            [MockTrack("General", encoded_date="UTC 2023-12-25 10:00:00")]
         )
 
         with patch.dict(sys.modules, {"pymediainfo": mock_pymediainfo}):
             result = handler.extract_metadata(Path("video.mp4"))
-        assert result["date"] == datetime(2023, 12, 25, 10, 0, 0)
+        assert result["date"] == local(2023, 12, 25, 10)
 
 
 class TestPyMediaInfoFailures:
@@ -172,7 +177,7 @@ class TestPyMediaInfoFailures:
 
     def test_no_general_track_returns_empty(self, mock_pymediainfo, handler):
         mock_pymediainfo.MediaInfo.parse.return_value = MockMediaInfo(
-            [MockTrack("Video", Tagged_Date="2024-06-15 14:30:00")]
+            [MockTrack("Video", tagged_date="2024-06-15 14:30:00")]
         )
 
         with patch.dict(sys.modules, {"pymediainfo": mock_pymediainfo}):
@@ -192,7 +197,7 @@ class TestPyMediaInfoFailures:
 
     def test_invalid_date_string_returns_empty(self, mock_pymediainfo, handler):
         mock_pymediainfo.MediaInfo.parse.return_value = MockMediaInfo(
-            [MockTrack("General", Tagged_Date="not a date")]
+            [MockTrack("General", tagged_date="not a date")]
         )
 
         with patch.dict(sys.modules, {"pymediainfo": mock_pymediainfo}):
@@ -214,8 +219,10 @@ class TestPyMediaInfoParseDate:
             ("2024-06-15 14:30:00", datetime(2024, 6, 15, 14, 30, 0)),
             ("2020-01-01 00:00:00", datetime(2020, 1, 1)),
             ("2019-12-31 23:59:59", datetime(2019, 12, 31, 23, 59, 59)),
-            ("UTC 2024-06-15 14:30:00", datetime(2024, 6, 15, 14, 30, 0)),
-            ("UTC 2020-01-01 00:00:00", datetime(2020, 1, 1)),
+            ("UTC 2024-06-15 14:30:00", local(2024, 6, 15, 14, 30)),
+            ("2024-06-15 23:30:00 UTC", local(2024, 6, 15, 23, 30)),  # current format
+            ("2021-03-04T12:00:00.000000Z UTC", local(2021, 3, 4, 12)),  # FLV
+            ("2021-03-04T12:00:00Z", local(2021, 3, 4, 12)),
         ],
     )
     def test_valid_date_strings(self, date_str, expected):
@@ -230,6 +237,8 @@ class TestPyMediaInfoParseDate:
             "2024-13-01 00:00:00",  # month 13
             "UTC",
             "UTC ",
+            "1904-01-01 00:00:00 UTC",  # camera clock never set
+            "1970-01-01 00:00:00",
         ],
     )
     def test_invalid_date_strings_return_none(self, date_str):
@@ -246,4 +255,4 @@ class TestPyMediaInfoParseDate:
 
     def test_strips_whitespace_with_utc(self):
         result = PyMediaInfoHandler._parse_date("  UTC 2024-06-15 14:30:00  ")
-        assert result == datetime(2024, 6, 15, 14, 30, 0)
+        assert result == local(2024, 6, 15, 14, 30)

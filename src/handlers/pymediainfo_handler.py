@@ -1,12 +1,13 @@
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .base import BaseHandler
 
 logger = logging.getLogger(__name__)
 
-_DATE_FIELDS = ("Tagged_Date", "Encoded_Date", "File_Modified_Date")
+# pymediainfo's attribute names, which differ from the labels MediaInfo displays.
+_DATE_FIELDS = ("tagged_date", "encoded_date", "file_last_modification_date")
 
 
 class PyMediaInfoHandler(BaseHandler):
@@ -65,12 +66,23 @@ class PyMediaInfoHandler(BaseHandler):
 
     @staticmethod
     def _parse_date(date_str: str) -> datetime | None:
-        """Parse MediaInfo date string, stripping UTC prefix if present."""
-        date_str = date_str.strip()
-        if date_str.startswith("UTC "):
-            date_str = date_str[4:]
+        """Parse a MediaInfo date into local time.
+
+        MediaInfo marks UTC dates with "UTC" before or after the value, or "Z".
+        """
+        text = date_str.strip()
+        is_utc = text.startswith("UTC ") or text.endswith((" UTC", "Z"))
+        text = text.removeprefix("UTC ").strip()[:19].replace("T", " ")
 
         try:
-            return datetime.strptime(date_str[:19], "%Y-%m-%d %H:%M:%S")
+            date = datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
         except ValueError:
             return None
+
+        # An unset camera clock reads as 1904 or 1970.
+        if date.year < 1971:
+            return None
+
+        if is_utc:
+            date = date.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+        return date
