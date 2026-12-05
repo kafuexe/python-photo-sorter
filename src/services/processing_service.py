@@ -1,6 +1,10 @@
 import logging
+import os
 import threading
-from typing import Callable
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from itertools import islice
+from typing import Callable, Iterator
 
 from ..models.file_result import FileResult, FileStatus
 from ..models.processing_config import ProcessingConfig
@@ -12,6 +16,15 @@ from ..utils.timing import timed, TimingStats
 
 logger = logging.getLogger(__name__)
 
+
+def default_read_workers() -> int:
+    """Metadata reader threads: half the logical cores, kept between 2 and 8.
+
+    A single-core or unknown CPU gets 1, which uses no extra threads.
+    """
+    cores = os.cpu_count() or 1
+    return 1 if cores == 1 else max(2, min(8, cores // 2))
+
 class ProcessingService:
     def __init__(
         self,
@@ -19,11 +32,14 @@ class ProcessingService:
         metadata_extractor: BaseMetadataExtractor,
         destination_resolver: BaseDestinationResolver,
         file_executor: BaseFileExecutor,
+        read_workers: int | None = None,
     ):
+        """read_workers: None picks by core count, 1 reads one file at a time."""
         self._finder = file_finder
         self._extractor = metadata_extractor
         self._resolver = destination_resolver
         self._executor = file_executor
+        self._read_workers = default_read_workers() if read_workers is None else max(1, read_workers)
 
     # ---------------------
     # Public API
@@ -49,15 +65,23 @@ class ProcessingService:
             if on_total:
                 on_total(len(file_paths))
 
-            for file_path in file_paths:
-                if cancel_event and cancel_event.is_set():
-                    break
+            pool = None
+            if self._read_workers > 1:
+                pool = ThreadPoolExecutor(self._read_workers, thread_name_prefix="metadata")
 
-                result = self._process_file(file_path, config, stats, claimed_dests)
-                results.append(result)
+            try:
+                for file_path, read in self._reads(file_paths, pool):
+                    if cancel_event and cancel_event.is_set():
+                        break
 
-                if on_progress:
-                    on_progress(result)
+                    result = self._process_file(file_path, read, config, stats, claimed_dests)
+                    results.append(result)
+
+                    if on_progress:
+                        on_progress(result)
+            finally:
+                if pool:
+                    pool.shutdown(cancel_futures=True)
 
         _, stats.total = timed(run_pipeline)
         stats.file_count = len(results)
@@ -69,9 +93,35 @@ class ProcessingService:
     # Internal
     # ---------------------
 
+    def _reads(self, file_paths, pool) -> Iterator[tuple]:
+        """Yield (path, read) in order; read() returns (metadata, seconds spent reading).
+
+        With a pool, only two reads per worker are queued ahead, so memory stays
+        flat on large libraries and cancelling has little left to wait for.
+        """
+        def extract(path):
+            return timed(lambda: self._extractor.extract(path))
+
+        if pool is None:
+            for path in file_paths:
+                yield path, lambda path=path: extract(path)
+            return
+
+        paths = iter(file_paths)
+        queued = deque(
+            (path, pool.submit(extract, path))
+            for path in islice(paths, self._read_workers * 2)
+        )
+        while queued:
+            path, future = queued.popleft()
+            yield path, future.result
+            for next_path in islice(paths, 1):
+                queued.append((next_path, pool.submit(extract, next_path)))
+
     def _process_file(
         self,
         file_path,
+        read,
         config: ProcessingConfig,
         stats: TimingStats,
         claimed_dests: set[str],
@@ -80,9 +130,9 @@ class ProcessingService:
         result = FileResult(source=file_path)
 
         try:
-            metadata, t_extract = timed(
-                lambda: self._extractor.extract(file_path)
-            )
+            # t_wait is what reading added to the run; t_extract is the read itself,
+            # which overlaps other work when reads run on threads.
+            (metadata, t_extract), t_wait = timed(read)
 
             destination, t_resolve = timed(
                 lambda: self._resolver.resolve(file_path, metadata, config)
@@ -96,7 +146,7 @@ class ProcessingService:
             result.destination = final_dest
             result.status = status
 
-            stats.extract += t_extract
+            stats.extract += t_wait
             stats.resolve += t_resolve
             stats.execute += t_execute
             stats.record(file_path.name, t_extract, t_resolve, t_execute)
