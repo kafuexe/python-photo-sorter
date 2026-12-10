@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from src.handlers.file_stat_handler import FileStatHandler
 from src.handlers.pymediainfo_handler import PyMediaInfoHandler
 from src.handlers.registry import HandlerRegistry
 from src.models.processing_config import ProcessingConfig
@@ -38,7 +37,6 @@ def sort(source: Path, output: Path, workers: int, **options):
     assert video._available, "pymediainfo must be installed for these tests"
     registry = HandlerRegistry()
     registry.register(video)
-    registry.register(FileStatHandler())
     service = ProcessingService(
         FileFinder(), MetadataExtractor(registry), DestinationResolver(), FileExecutor(),
         read_workers=workers,
@@ -91,8 +89,24 @@ def test_recording_date_is_read_from_a_real_video(clip, tmp_path):
     assert PyMediaInfoHandler().extract_metadata(copy) == {"date": recorded}
 
 
-def test_video_without_a_recording_date_uses_its_modification_time(tmp_path):
+def test_apple_creation_date_is_read_from_a_real_video(tmp_path):
+    # Filmed at 01:30 on 4 March in UTC+9; that is still 3 March in UTC and in Europe.
+    clip = Path(__file__).parent / "fixtures" / "videos" / "apple.mov"
+    assert PyMediaInfoHandler().extract_metadata(clip) == {"date": datetime(2021, 3, 4, 1, 30)}
+
+
+def test_video_without_a_recording_date_has_no_date(tmp_path):
     clip = next(c for c in CLIPS if c.suffix == ".avi")
     copy = Path(shutil.copyfile(clip, tmp_path / clip.name))
     os.utime(copy, (FILE_TIME, FILE_TIME))
-    assert PyMediaInfoHandler().extract_metadata(copy) == {"date": datetime.fromtimestamp(FILE_TIME)}
+    assert PyMediaInfoHandler().extract_metadata(copy) == {}
+
+
+def test_video_without_a_recording_date_goes_to_the_unknown_folder(tmp_path):
+    source = tmp_path / "in"
+    source.mkdir()
+    shutil.copyfile(next(c for c in CLIPS if c.suffix == ".avi"), source / "clip.avi")
+    [(name, status, metadata, destination, error)] = sort(source, tmp_path / "out", 1)
+    assert "date" not in metadata
+    assert destination == Path(".unknown") / "clip.avi"
+    assert (tmp_path / "out" / ".unknown" / "clip.avi").is_file()

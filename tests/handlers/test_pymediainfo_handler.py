@@ -106,14 +106,15 @@ class TestPyMediaInfoDateExtraction:
             result = handler.extract_metadata(Path("video.mp4"))
         assert result["date"] == datetime(2023, 3, 10, 8, 0, 0)
 
-    def test_extracts_date_from_file_modified_date(self, mock_pymediainfo, handler):
+    def test_file_modification_date_is_not_used(self, mock_pymediainfo, handler):
+        # No recording date: no date, so the file goes to the unknown folder.
         mock_pymediainfo.MediaInfo.parse.return_value = MockMediaInfo(
             [MockTrack("General", file_last_modification_date="2020-01-01 00:00:00")]
         )
 
         with patch.dict(sys.modules, {"pymediainfo": mock_pymediainfo}):
             result = handler.extract_metadata(Path("video.mp4"))
-        assert result["date"] == datetime(2020, 1, 1)
+        assert result == {}
 
     def test_tag_priority_tagged_date_wins(self, mock_pymediainfo, handler):
         mock_pymediainfo.MediaInfo.parse.return_value = MockMediaInfo(
@@ -130,6 +131,22 @@ class TestPyMediaInfoDateExtraction:
         with patch.dict(sys.modules, {"pymediainfo": mock_pymediainfo}):
             result = handler.extract_metadata(Path("video.mp4"))
         assert result["date"] == datetime(2024, 1, 1)
+
+    def test_apple_creation_date_wins(self, mock_pymediainfo, handler):
+        mock_pymediainfo.MediaInfo.parse.return_value = MockMediaInfo(
+            [
+                MockTrack(
+                    "General",
+                    comapplequicktimecreationdate="2021-03-04T01:30:00+0900",
+                    tagged_date="2021-03-03 16:30:00 UTC",
+                    encoded_date="2021-03-03 16:30:00 UTC",
+                )
+            ]
+        )
+
+        with patch.dict(sys.modules, {"pymediainfo": mock_pymediainfo}):
+            result = handler.extract_metadata(Path("video.mov"))
+        assert result["date"] == datetime(2021, 3, 4, 1, 30)
 
     def test_tag_priority_encoded_date_second(self, mock_pymediainfo, handler):
         mock_pymediainfo.MediaInfo.parse.return_value = MockMediaInfo(
@@ -223,6 +240,10 @@ class TestPyMediaInfoParseDate:
             ("2024-06-15 23:30:00 UTC", local(2024, 6, 15, 23, 30)),  # current format
             ("2021-03-04T12:00:00.000000Z UTC", local(2021, 3, 4, 12)),  # FLV
             ("2021-03-04T12:00:00Z", local(2021, 3, 4, 12)),
+            ("1970-01-01 00:00:00", datetime(1970, 1, 1)),
+            # Apple: the time as filmed, with its offset, is kept as filmed.
+            ("2021-03-04T01:30:00+0900", datetime(2021, 3, 4, 1, 30)),
+            ("2021-03-04T01:30:00-05:00", datetime(2021, 3, 4, 1, 30)),
         ],
     )
     def test_valid_date_strings(self, date_str, expected):
@@ -237,12 +258,15 @@ class TestPyMediaInfoParseDate:
             "2024-13-01 00:00:00",  # month 13
             "UTC",
             "UTC ",
-            "1904-01-01 00:00:00 UTC",  # camera clock never set
-            "1970-01-01 00:00:00",
         ],
     )
     def test_invalid_date_strings_return_none(self, date_str):
         assert PyMediaInfoHandler._parse_date(date_str) is None
+
+    def test_dates_before_1970_are_kept(self):
+        # Converting these to local time fails on Windows; the date must not be lost.
+        result = PyMediaInfoHandler._parse_date("1904-01-01 00:00:00 UTC")
+        assert result is not None and result.year in (1903, 1904)
 
     def test_truncates_to_19_chars(self):
         # Extra trailing data after 19 chars should be ignored
