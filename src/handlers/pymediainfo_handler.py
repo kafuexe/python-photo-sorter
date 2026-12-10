@@ -7,7 +7,15 @@ from .base import BaseHandler
 logger = logging.getLogger(__name__)
 
 # pymediainfo's attribute names, which differ from the labels MediaInfo displays.
-_DATE_FIELDS = ("tagged_date", "encoded_date", "file_last_modification_date")
+# Apple's creation date comes first: it is the time as filmed, with its offset.
+# File times are not used: a video with no recording date gets no date.
+_DATE_FIELDS = (
+    "comapplequicktimecreationdate",
+    "tagged_date",
+    "encoded_date",
+    "recorded_date",  # AVI, MKV; may be a date alone
+    "mastered_date",  # AVI (Canon)
+)
 
 
 class PyMediaInfoHandler(BaseHandler):
@@ -69,20 +77,25 @@ class PyMediaInfoHandler(BaseHandler):
         """Parse a MediaInfo date into local time.
 
         MediaInfo marks UTC dates with "UTC" before or after the value, or "Z".
+        A date with an offset such as "+0900" (Apple) is already the local time
+        where it was filmed, and is kept as it is.
         """
         text = date_str.strip()
         is_utc = text.startswith("UTC ") or text.endswith((" UTC", "Z"))
         text = text.removeprefix("UTC ").strip()[:19].replace("T", " ")
 
-        try:
-            date = datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
-        except ValueError:
-            return None
-
-        # An unset camera clock reads as 1904 or 1970.
-        if date.year < 1971:
+        for date_format in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+            try:
+                date = datetime.strptime(text, date_format)
+                break
+            except ValueError:
+                continue
+        else:
             return None
 
         if is_utc:
-            date = date.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+            try:
+                date = date.replace(tzinfo=timezone.utc).astimezone().replace(tzinfo=None)
+            except (OSError, OverflowError):
+                pass  # Windows cannot convert dates before 1970: keep the UTC date.
         return date
