@@ -280,3 +280,18 @@ class TestPyMediaInfoParseDate:
     def test_strips_whitespace_with_utc(self):
         result = PyMediaInfoHandler._parse_date("  UTC 2024-06-15 14:30:00  ")
         assert result == local(2024, 6, 15, 14, 30)
+
+
+class TestPyMediaInfoAviDates:
+    @pytest.mark.parametrize("field, value, expected", [
+        ("mastered_date", "2012-09-10 20:52:00", datetime(2012, 9, 10, 20, 52)),  # Canon
+        ("recorded_date", "2020-08-28", datetime(2020, 8, 28)),  # date only
+    ])
+    def test_reads_avi_date_fields(self, mock_pymediainfo, handler, field, value, expected):
+        mock_pymediainfo.MediaInfo.parse.return_value = MockMediaInfo(
+            [MockTrack("General", **{field: value})]
+        )
+
+        with patch.dict(sys.modules, {"pymediainfo": mock_pymediainfo}):
+            result = handler.extract_metadata(Path("video.avi"))
+        assert result == {"date": expected}

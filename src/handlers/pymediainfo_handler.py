@@ -13,6 +13,8 @@ _DATE_FIELDS = (
     "comapplequicktimecreationdate",
     "tagged_date",
     "encoded_date",
+    "recorded_date",  # AVI, MKV; may be a date alone
+    "mastered_date",  # AVI (Canon)
 )
 
 
@@ -82,9 +84,13 @@ class PyMediaInfoHandler(BaseHandler):
         is_utc = text.startswith("UTC ") or text.endswith((" UTC", "Z"))
         text = text.removeprefix("UTC ").strip()[:19].replace("T", " ")
 
-        try:
-            date = datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
-        except ValueError:
+        for date_format in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+            try:
+                date = datetime.strptime(text, date_format)
+                break
+            except ValueError:
+                continue
+        else:
             return None
 
         if is_utc:
