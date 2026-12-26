@@ -168,6 +168,7 @@ class ProcessingController:
         self._breakdown_label.configure(text="\u2713 0 sorted  \u2b21 0 unknown  \u2298 0 skipped  \u2717 0 errors")
         self._current_file_label.configure(text="")
         self._progress_frame.grid()
+        self._window.fit_height()
         self._number_the_rest = False
         logger.info("Starting %s operation", action)
 
@@ -395,6 +396,7 @@ class ProcessingController:
         self._btn_copy.configure(state=tk.NORMAL)
         self._btn_dry_run.configure(text="Dry Run", state=tk.NORMAL)
         self._progress_frame.grid_remove()
+        self._window.fit_height()
 
         success = sum(1 for r in results if r.status == FileStatus.success)
         unknown = sum(1 for r in results if r.status == FileStatus.unknown)
@@ -418,6 +420,7 @@ class ProcessingController:
         self._btn_copy.configure(state=tk.NORMAL)
         self._btn_dry_run.configure(state=tk.NORMAL)
         self._progress_frame.grid_remove()
+        self._window.fit_height()
 
         success = sum(1 for r in results if r.status == FileStatus.success)
         unknown = sum(1 for r in results if r.status == FileStatus.unknown)

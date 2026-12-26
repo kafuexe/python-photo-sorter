@@ -12,6 +12,7 @@ A desktop app that organizes photos and videos into date-based folders using EXI
   - Videos: MP4, M4V, MOV, AVI, MKV, WMV, FLV, 3GP, 3G2, WebM, MTS, M2TS
 - Sort from a single source folder, or from a saved list of source folders
 - When different photos share a name and date, add (2), (3)... to the one from the lower source, ask, or skip it
+- Simple view by default (folders, Dry Run, Move, Copy); the **Advanced** switch at the top right shows every setting. Settings changed there still apply in the simple view, which lists them
 - Move or copy files
 - Dry run preview; double-click a file in it to open it in your default app
 - Handles files without date data (moves to `.unknown` folder or skips)

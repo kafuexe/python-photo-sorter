@@ -10,6 +10,7 @@ from ..models.same_name import NUMBER
 logger = logging.getLogger(__name__)
 
 DEFAULTS = {
+    "advanced_view": False,
     "input_dir": "",
     "source_mode": "single",
     "source_list": [],
