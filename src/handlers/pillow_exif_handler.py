@@ -30,7 +30,7 @@ PNG_METADATA_CHUNKS = {b"tEXt", b"zTXt", b"iTXt", b"eXIf"}
 
 class PillowExifHandler(BaseHandler):
     def supported_extensions(self) -> list[str]:
-        return ["jpg", "jpeg", "png", "webp"]
+        return ["jpg", "jpeg", "png", "webp", "avif"]
 
     def priority(self) -> int:
         return 10

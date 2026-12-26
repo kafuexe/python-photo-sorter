@@ -41,7 +41,10 @@ class PyMediaInfoHandler(BaseHandler):
             )
 
     def supported_extensions(self) -> list[str]:
-        return ["mp4", "mov", "avi", "mkv", "wmv", "flv", "3gp", "webm"]
+        return [
+            "mp4", "m4v", "mov", "avi", "mkv", "wmv", "flv", "3gp", "3g2", "webm",
+            "mts", "m2ts",
+        ]
 
     def priority(self) -> int:
         return 50
