@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 from PIL.ExifTags import Base as ExifBase
+from PIL.PngImagePlugin import PngImageFile, PngInfo
 
 from src.handlers.pillow_exif_handler import PillowExifHandler
 
@@ -109,3 +110,84 @@ class TestPillowExifTagFallback:
 
         result = handler.extract_metadata(path)
         assert result == {}
+
+
+class TestPngWithoutDecoding:
+    """Dates are found without decoding the pixels, which is slow for large images."""
+
+    @pytest.fixture(autouse=True)
+    def count_decoded_pixels(self, monkeypatch):
+        self.decoded = 0
+        load = PngImageFile.load
+
+        def counting_load(img):
+            self.decoded = max(self.decoded, img.width * img.height)
+            return load(img)
+
+        monkeypatch.setattr(PngImageFile, "load", counting_load)
+
+    @staticmethod
+    def _save(path, **options):
+        Image.new("RGB", (400, 300), "red").save(path, **options)
+        return path
+
+    @staticmethod
+    def _move_chunk_to_end(path, kind):
+        """Put a chunk after the image data, where some programs write it."""
+        data = path.read_bytes()
+        start = data.index(kind) - 4
+        end = start + 12 + int.from_bytes(data[start:start + 4], "big")
+        iend = data.index(b"IEND") - 4
+        path.write_bytes(data[:start] + data[end:iend] + data[start:end] + data[iend:])
+
+    def test_png_without_date(self, handler, tmp_path):
+        path = self._save(tmp_path / "shot.png")
+        assert handler.extract_metadata(path) == {}
+        assert self.decoded <= 1
+
+    @pytest.mark.parametrize("after_pixels", [False, True])
+    @pytest.mark.parametrize("compressed", [False, True])
+    def test_text_date(self, handler, tmp_path, after_pixels, compressed):
+        info = PngInfo()
+        info.add_text("Creation Time", "2021-03-04T05:06:07", zip=compressed)
+        path = self._save(tmp_path / "text.png", pnginfo=info)
+        if after_pixels:
+            self._move_chunk_to_end(path, b"zTXt" if compressed else b"tEXt")
+
+        assert handler.extract_metadata(path) == {"date": datetime(2021, 3, 4, 5, 6, 7)}
+        assert self.decoded <= 1
+
+    @pytest.mark.parametrize("after_pixels", [False, True])
+    def test_exif_date(self, handler, tmp_path, after_pixels):
+        exif = Image.Exif()
+        exif[306] = "2020:01:02 03:04:05"
+        path = self._save(tmp_path / "exif.png", exif=exif)
+        if after_pixels:
+            self._move_chunk_to_end(path, b"eXIf")
+
+        assert handler.extract_metadata(path) == {"date": datetime(2020, 1, 2, 3, 4, 5)}
+        assert self.decoded <= 1
+
+    def test_file_missing_only_its_last_bytes_keeps_its_date(self, handler, tmp_path):
+        info = PngInfo()
+        info.add_text("Creation Time", "2021-03-04T05:06:07")
+        path = self._save(tmp_path / "cut.png", pnginfo=info)
+        path.write_bytes(path.read_bytes()[:-14])
+
+        assert handler.extract_metadata(path) == {"date": datetime(2021, 3, 4, 5, 6, 7)}
+
+    def test_cut_off_file_gets_no_date(self, handler, tmp_path):
+        info = PngInfo()
+        info.add_text("Creation Time", "2021-03-04T05:06:07")
+        path = self._save(tmp_path / "cut.png", pnginfo=info)
+        path.write_bytes(path.read_bytes()[:-60])
+
+        assert handler.extract_metadata(path) == {}
+
+    def test_cut_off_file_keeps_an_exif_date_before_the_pixels(self, handler, tmp_path):
+        exif = Image.Exif()
+        exif[306] = "2020:01:02 03:04:05"
+        path = self._save(tmp_path / "cut.png", exif=exif)
+        path.write_bytes(path.read_bytes()[:-60])
+
+        assert handler.extract_metadata(path) == {"date": datetime(2020, 1, 2, 3, 4, 5)}
