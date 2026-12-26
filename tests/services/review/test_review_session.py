@@ -210,3 +210,48 @@ def test_damaged_cache_is_rebuilt(library):
     (library / ".photo_sorter" / "photo_features.npz").write_bytes(b"broken")
     assert open_session(library).summary().scanned == 0
     assert scanned(library).summary().scanned == 60
+
+
+def test_skipped_photo_teaches_nothing_and_is_not_shown_again(library):
+    session = scanned(library)
+    skipped = []
+    for _ in range(12):
+        skipped.append(session.current)
+        session.choose(Choice.skip)
+    session.learn()
+    summary = session.summary()
+    assert (summary.reviewed, summary.skipped, summary.rejected) == (12, 12, 0)
+    assert summary.estimated is None
+
+    shown = choose_by_name(session, 48)
+    assert session.current is None
+    assert not set(shown) & set(skipped)
+
+
+def test_skips_do_not_change_the_suggestions(library):
+    session = scanned(library)
+    choose_by_name(session, 20)
+    before = dict(session._chances)
+    session.choose(Choice.skip)
+    session.learn()
+    assert session._chances == before
+
+
+def test_skipped_photo_stays_when_rejects_are_deleted_and_after_reopening(library):
+    session = open_session(library)
+    photo = session.current
+    session.choose(Choice.skip)
+    session.choose(Choice.reject)
+    session.delete_rejected()
+    assert photo.path.exists()
+    assert open_session(library).choice_of(photo) is Choice.skip
+
+
+def test_skip_can_be_changed_by_going_back(library):
+    session = open_session(library)
+    photo = session.current
+    session.choose(Choice.skip)
+    session.back()
+    session.choose(Choice.reject)
+    assert session.summary().skipped == 0
+    assert session.rejected_photos() == [photo]

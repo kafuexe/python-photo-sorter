@@ -23,7 +23,7 @@ from .selection_store import REVIEW_DIR, SelectionStore
 
 logger = logging.getLogger(__name__)
 
-# Guesses start once there are this many choices, with some of each kind.
+# Guesses start once this many photos are kept or rejected, with some of each kind.
 MIN_CHOICES = 10
 MIN_OF_EACH = 2
 
@@ -191,7 +191,8 @@ class ReviewSession:
         with self._lock:
             keys = list(self._rows)
             rows = [self._rows[key][2] for key in keys]
-            choices = {**self._removed, **self._choices}
+            choices = {key: choice for key, choice in {**self._removed, **self._choices}.items()
+                       if choice is not Choice.skip}
         marked = [i for i, key in enumerate(keys) if key in choices]
         rejected = np.array([choices[keys[i]] is Choice.reject for i in marked], dtype=bool)
         kinds = (int(rejected.sum()), int((~rejected).sum()))
@@ -219,7 +220,8 @@ class ReviewSession:
                 estimated = len(rejects) + round(len(likely) * scale)
                 estimated_bytes = rejected_bytes + round(sum(p.size for p in likely) * scale)
 
-            return ReviewSummary(len(self._photos), len(self._choices), scanned,
+            skipped = sum(1 for choice in self._choices.values() if choice is Choice.skip)
+            return ReviewSummary(len(self._photos), len(self._choices), scanned, skipped,
                                  len(rejects), rejected_bytes, estimated, estimated_bytes)
 
     # ── Rejected photos ────────────────────────────────────────

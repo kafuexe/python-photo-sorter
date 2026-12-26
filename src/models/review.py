@@ -6,6 +6,7 @@ from pathlib import Path
 class Choice(Enum):
     keep = "keep"
     reject = "reject"
+    skip = "skip"  # no opinion: not shown again, and nothing is learned from it
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,7 @@ class ReviewSummary:
     total: int
     reviewed: int
     scanned: int
+    skipped: int
     rejected: int
     rejected_bytes: int
     # Marked rejects plus the photos predicted to be rejected; None until there is enough to go on.

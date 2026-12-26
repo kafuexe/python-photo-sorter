@@ -23,6 +23,11 @@ logger = logging.getLogger(__name__)
 
 PREVIEW_SIDE = 1600
 REFRESH_MS = 250
+BADGES = {
+    Choice.reject: ("REJECTED", ERROR),
+    Choice.keep: ("KEPT", SUCCESS),
+    Choice.skip: ("SKIPPED", BORDER),
+}
 
 
 def format_size(size: int) -> str:
@@ -97,7 +102,10 @@ class ReviewWindow(ctk.CTkToplevel):
             command=lambda: self._choose(Choice.reject))
         self._reject_button.pack(side=tk.LEFT)
         self._back_button = self._plain_button(choices, "\u2191  Go back", self._back, height=44)
-        self._back_button.pack(side=tk.LEFT, padx=12)
+        self._back_button.pack(side=tk.LEFT, padx=(12, 6))
+        self._skip_button = self._plain_button(
+            choices, "\u2193  Skip", lambda: self._choose(Choice.skip), height=44)
+        self._skip_button.pack(side=tk.LEFT, padx=(6, 12))
         self._keep_button = ctk.CTkButton(
             choices, text="Keep  \u2192", width=170, height=44, font=big,
             fg_color=SUCCESS, hover_color="#2f8a4c", text_color="#ffffff",
@@ -135,6 +143,7 @@ class ReviewWindow(ctk.CTkToplevel):
     def _bind_keys(self) -> None:
         self.bind("<Left>", lambda _: self._choose(Choice.reject))
         self.bind("<Right>", lambda _: self._choose(Choice.keep))
+        self.bind("<Down>", lambda _: self._choose(Choice.skip))
         self.bind("<Up>", lambda _: self._back())
         self.bind("<BackSpace>", lambda _: self._back())
         self._canvas.bind("<Configure>", lambda _: self._draw())
@@ -234,7 +243,10 @@ class ReviewWindow(ctk.CTkToplevel):
             estimate = (f"~{count_photos(summary.estimated)}"
                         f" \u00b7 ~{format_size(summary.estimated_bytes)}")
         self._estimate_label.configure(text=estimate)
-        self._reviewed_label.configure(text=f"{summary.reviewed:,} of {summary.total:,}")
+        reviewed = f"{summary.reviewed:,} of {summary.total:,}"
+        if summary.skipped:
+            reviewed += f" \u00b7 {summary.skipped:,} skipped"
+        self._reviewed_label.configure(text=reviewed)
 
         if self._busy:
             status = f"Working... {self._removed:,} done"
@@ -247,6 +259,7 @@ class ReviewWindow(ctk.CTkToplevel):
         def state(enabled) -> str:
             return tk.NORMAL if enabled and not self._busy else tk.DISABLED
         self._reject_button.configure(state=state(photo))
+        self._skip_button.configure(state=state(photo))
         self._keep_button.configure(state=state(photo))
         self._back_button.configure(state=state(session.can_go_back))
         self._move_button.configure(state=state(summary.rejected))
@@ -261,8 +274,8 @@ class ReviewWindow(ctk.CTkToplevel):
             elif session.looks_rejected(photo):
                 hint = "Looks like photos you rejected"
             elif summary.estimated is None:
-                hint = (f"Suggestions start after {MIN_CHOICES} choices, "
-                        f"with at least {MIN_OF_EACH} kept and {MIN_OF_EACH} rejected")
+                hint = (f"Suggestions start after you keep or reject {MIN_CHOICES} photos, "
+                        f"at least {MIN_OF_EACH} of each")
             else:
                 hint = ""
         else:
@@ -316,7 +329,7 @@ class ReviewWindow(ctk.CTkToplevel):
             self._canvas.create_text(width // 2, height // 2, text=message, fill=FG,
                                      justify=tk.CENTER, font=("", 15), width=width - 40)
         if choice:
-            text, color = (("REJECTED", ERROR) if choice is Choice.reject else ("KEPT", SUCCESS))
+            text, color = BADGES[choice]
             label = self._canvas.create_text(28, 24, text=text, fill="#ffffff", anchor=tk.NW,
                                              font=("", 15, "bold"))
             left, top, right, bottom = self._canvas.bbox(label)
