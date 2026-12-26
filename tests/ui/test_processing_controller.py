@@ -45,7 +45,7 @@ def controller(window):
         window=window,
         processing_service=MagicMock(),
         log_service=MagicMock(),
-        get_input_dir=lambda: "in",
+        get_input_dirs=lambda: ["in"],
         get_output_dir=lambda: "out",
         get_extensions=lambda: ["jpg"],
         get_format=lambda: "%Y",
