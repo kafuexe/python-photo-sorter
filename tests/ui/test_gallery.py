@@ -12,12 +12,14 @@ import customtkinter as ctk
 from src.models.review import Choice
 from src.steps import FileFinder
 from src.ui import review_window
+from src.ui.gallery_view import MAX_SIZE, MIN_SIZE
 from src.ui.large_preview import LargePreview
 from src.ui.review_window import GALLERY, ONE_BY_ONE, ReviewWindow
 
 
 @pytest.fixture
 def window(tmp_path, monkeypatch):
+    gc.collect()  # for windows of earlier tests, see below
     try:
         root = ctk.CTk()
     except tk.TclError:
@@ -65,9 +67,11 @@ def click(gallery, place, button, state=0):
 
 def test_clicks_reject_keep_and_take_back(window):
     gallery = open_gallery(window)
-    first, second = gallery._photos[0][0], gallery._photos[1][0]
+    first, second, third = (photo for photo, _ in gallery._photos[:3])
     click(gallery, 0, 1)
     click(gallery, 1, 3)
+    click(gallery, 2, 3, state=0x4)  # Ctrl
+    assert window._session.choice_of(third) is Choice.skip
     assert window._session.choice_of(first) is Choice.reject
     assert window._session.choice_of(second) is Choice.keep
     click(gallery, 0, 1)
@@ -194,3 +198,32 @@ def test_filter_shows_rejected_and_kept_photos(window):
     click(gallery, 0, 3)
     assert window._session.choice_of(first) is Choice.keep
     assert show("Rejected") == []
+
+
+def test_ctrl_scroll_and_slider_change_the_photo_size(window):
+    gallery = open_gallery(window)
+    start = gallery._size
+    columns = gallery._columns()
+    gallery._canvas.event_generate("<Control-Button-4>", x=100, y=100)
+    assert gallery._size > start
+    gallery._canvas.event_generate("<Control-Button-5>", x=100, y=100)
+    gallery._canvas.event_generate("<Control-Button-5>", x=100, y=100)
+    assert gallery._size < start
+    assert gallery._canvas.canvasy(0) == 0  # plain scrolling did not happen
+
+    gallery._slider._command(MAX_SIZE)
+    assert gallery._size == MAX_SIZE
+    assert gallery._columns() < columns
+    wait_for(window, lambda: all(
+        gallery._images[gallery._photos[place][0]][1] == MAX_SIZE for place in gallery._visible()))
+    gallery._canvas.event_generate("<Control-Button-4>", x=100, y=100)
+    assert gallery._size == MAX_SIZE
+
+
+def test_photo_stays_in_view_when_the_size_changes(window):
+    gallery = open_gallery(window)
+    gallery._scroll("moveto", 0.5)
+    place = gallery._visible()[0] + gallery._columns()
+    for size in (MAX_SIZE, MIN_SIZE, 250):
+        gallery.resize_photos(size, place)
+        assert place in gallery._visible()

@@ -63,8 +63,9 @@ you are unlikely to reject, so that the app keeps learning about all kinds of ph
 
 **Gallery** shows the photos without a choice side by side, likeliest rejects first. The filter at
 its top shows the rejected, kept or skipped photos instead. A left-click
-rejects a photo, a right-click keeps it, and the same click again takes the choice back. A
-middle-click shows the photo larger, until the next click anywhere.
+rejects a photo, a right-click keeps it, Ctrl and a right-click skip it, and the same click again takes the choice back. A
+middle-click shows the photo larger, until the next click anywhere. Ctrl and the
+mouse wheel, or the slider, change the size of the photos.
 **Sort again** updates the order. **Select several** lets you select photos with a click, or a
 range with Shift-click, and then reject or keep them all at once.
 
