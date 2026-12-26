@@ -77,3 +77,11 @@ class TestFileFinderSpecialFiles:
             (tmp_path / name).write_bytes(b"img")
         results = finder.find(tmp_path, ["jpg"])
         assert [p.name for p in results] == ["a.jpg", "b.jpg", "c.jpg"]
+
+
+def test_ignored_files_are_left_out(finder, tmp_path):
+    (tmp_path / "thumbs").mkdir()
+    for name in ["a.jpg", "a (2).jpg", "thumbs/b.jpg"]:
+        (tmp_path / name).write_bytes(b"img")
+    results = finder.find(tmp_path, ["jpg"], [r"\(\d+\)", "^thumbs/"])
+    assert [p.name for p in results] == ["a.jpg"]

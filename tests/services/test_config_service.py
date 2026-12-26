@@ -82,3 +82,9 @@ class TestConfigServiceErrors:
         config = ConfigService(config_path=path).load()
         assert config["custom_plugin_key"] == "hello"
         assert config["date_format"] == "%Y/%m/%d"  # defaults still merged
+
+
+def test_ignore_patterns_start_empty_and_are_not_shared(tmp_path):
+    service = ConfigService(tmp_path / "config.json")
+    service.load()["ignore_patterns"].append("^IMG")
+    assert service.load()["ignore_patterns"] == []

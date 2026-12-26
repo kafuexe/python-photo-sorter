@@ -14,6 +14,7 @@ from ..models.processing_config import ProcessingConfig
 from ..models.same_name import NameConflict
 from ..services.log_service import LogService
 from ..services.processing_service import ProcessingService
+from ..utils.ignore_rules import IgnoreRules
 from ..utils.open_file import open_with_default_app
 from .name_conflict_window import NameConflictWindow
 
@@ -30,7 +31,7 @@ class ProcessingController:
                  processing_service: ProcessingService,
                  log_service: LogService,
                  get_input_dirs, get_output_dir, get_extensions,
-                 get_format, get_unknown, get_same_name,
+                 get_format, get_unknown, get_same_name, get_ignore_patterns,
                  btn_move: ctk.CTkButton, btn_copy: ctk.CTkButton,
                  btn_dry_run: ctk.CTkButton,
                  progress_frame: ctk.CTkFrame, progress_bar: ctk.CTkProgressBar,
@@ -48,6 +49,7 @@ class ProcessingController:
         self._get_format = get_format
         self._get_unknown = get_unknown
         self._get_same_name = get_same_name
+        self._get_ignore_patterns = get_ignore_patterns
         self._btn_move = btn_move
         self._btn_copy = btn_copy
         self._btn_dry_run = btn_dry_run
@@ -192,6 +194,11 @@ class ProcessingController:
         if not self._get_extensions():
             messagebox.showerror("Error", "Select at least one file type.")
             return False
+        try:
+            IgnoreRules(self._get_ignore_patterns())
+        except ValueError as e:
+            messagebox.showerror("Error", f"Fix or remove this ignore pattern first.\n\n{e}")
+            return False
         return True
 
     def _build_config(self, action: str) -> ProcessingConfig:
@@ -205,6 +212,7 @@ class ProcessingController:
             selected_extensions=self._get_extensions(),
             handle_unknown=self._get_unknown(),
             same_name=self._get_same_name(),
+            ignore_patterns=self._get_ignore_patterns(),
         )
 
     def _run(self, config: ProcessingConfig) -> None:
