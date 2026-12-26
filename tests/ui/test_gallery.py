@@ -57,9 +57,9 @@ def open_gallery(window):
     return gallery
 
 
-def click(gallery, place, button):
+def click(gallery, place, button, state=0):
     x, y = gallery._corner(place)
-    gallery._canvas.event_generate(f"<Button-{button}>", x=x + 20, y=y + 20)
+    gallery._canvas.event_generate(f"<Button-{button}>", x=x + 20, y=y + 20, state=state)
 
 
 def test_clicks_reject_keep_and_take_back(window):
@@ -98,3 +98,35 @@ def test_deleted_photos_leave_the_gallery(window):
     wait_for(window, lambda: not window._busy)
     assert not photo.path.exists()
     assert photo not in [p for p, _ in gallery._photos]
+
+
+def test_select_several_then_reject_and_keep(window):
+    gallery = open_gallery(window)
+    photos = [photo for photo, _ in gallery._photos]
+    session = window._session
+    gallery.toggle_selecting()
+
+    click(gallery, 0, 1)
+    click(gallery, 2, 1)
+    assert session.summary().reviewed == 0  # selecting is not choosing
+    gallery.mark_selected(Choice.reject)
+    assert set(session.rejected_photos()) == {photos[0], photos[2]}
+
+    click(gallery, 1, 1)
+    click(gallery, 4, 1, state=1)  # Shift
+    click(gallery, 2, 1)  # a second click takes one out
+    gallery.mark_selected(Choice.keep)
+    kept = [p for p in photos if session.choice_of(p) is Choice.keep]
+    assert kept == [photos[1], photos[3], photos[4]]
+    assert session.choice_of(photos[2]) is Choice.reject
+
+
+def test_leaving_select_mode_drops_the_selection(window):
+    gallery = open_gallery(window)
+    gallery.toggle_selecting()
+    click(gallery, 0, 1)
+    gallery.toggle_selecting()
+    gallery.mark_selected(Choice.reject)
+    assert window._session.summary().reviewed == 0
+    click(gallery, 0, 1)
+    assert window._session.summary().rejected == 1

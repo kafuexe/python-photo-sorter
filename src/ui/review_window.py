@@ -226,12 +226,12 @@ class ReviewWindow(ctk.CTkToplevel):
             self._refresh()
         self.focus_set()  # so that the arrow keys go to the photos
 
-    def _mark(self, photo: Photo, choice: Choice | None) -> None:
+    def _mark(self, photos: list[Photo], choice: Choice | None) -> None:
         try:
-            self._session.mark(photo, choice)
+            for photo in photos:
+                self._session.mark(photo, choice)
         except OSError as e:
-            messagebox.showerror("Error", f"Could not save your choice:\n{e}", parent=self)
-            return
+            messagebox.showerror("Error", f"Could not save every choice:\n{e}", parent=self)
         self._learn_needed.set()
         self._refresh()
 

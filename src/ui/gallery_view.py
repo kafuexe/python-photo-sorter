@@ -10,7 +10,7 @@ from PIL import ImageTk
 
 from ..models.review import Choice, Photo
 from ..utils.image_loader import open_picture
-from .theme import BG_INPUT, BG_SURFACE, BORDER, ERROR, FG, FG_DIM, SUCCESS
+from .theme import ACCENT, ACCENT_HOVER, BG_INPUT, BG_SURFACE, BORDER, ERROR, FG, FG_DIM, SUCCESS
 
 THUMB = 170
 GAP = 12
@@ -19,6 +19,7 @@ TILE_WIDTH = THUMB + GAP
 TILE_HEIGHT = THUMB + CAPTION + GAP
 KEEP_LOADED = 400
 LOADING_MS = 60
+SHIFT = 0x1  # in the state of a Tk event
 
 OUTLINES = {Choice.reject: ERROR, Choice.keep: SUCCESS, Choice.skip: FG_DIM}
 BADGES = {Choice.reject: "REJECTED", Choice.keep: "KEPT", Choice.skip: "SKIPPED"}
@@ -32,7 +33,8 @@ class GalleryView(ctk.CTkFrame):
     """
 
     def __init__(self, parent, get_photos, choice_of, type_of, on_mark):
-        """get_photos() gives (photo, chance) pairs; on_mark(photo, choice) saves a choice."""
+        """get_photos() gives (photo, chance) pairs; on_mark(photos, choice) saves one choice
+        for all of them."""
         super().__init__(parent, fg_color="transparent")
         self._get_photos = get_photos
         self._choice_of = choice_of
@@ -43,6 +45,9 @@ class GalleryView(ctk.CTkFrame):
         self._thumbs: OrderedDict[Photo, Future] = OrderedDict()
         self._images: dict[Photo, ImageTk.PhotoImage] = {}
         self._timer: str | None = None
+        self._selecting = False
+        self._selected: set[Photo] = set()
+        self._range_start = 0  # where a Shift-click selects from
         self.enabled = True
 
         self.grid_columnconfigure(0, weight=1)
@@ -50,11 +55,22 @@ class GalleryView(ctk.CTkFrame):
 
         top = ctk.CTkFrame(self, fg_color="transparent")
         top.grid(row=0, column=0, columnspan=2, sticky=tk.EW, pady=(0, 6))
+        plain = {"fg_color": BG_INPUT, "hover_color": BORDER, "text_color": FG,
+                 "border_width": 1, "border_color": BORDER}
+        self._sort_button = ctk.CTkButton(top, text="Sort again", width=100,
+                                          command=self.reload, **plain)
+        self._select_button = ctk.CTkButton(top, text="Select several", width=110,
+                                            command=self.toggle_selecting, **plain)
+        self._keep_button = ctk.CTkButton(
+            top, width=90, fg_color=SUCCESS, hover_color="#2f8a4c", text_color="#ffffff",
+            command=lambda: self.mark_selected(Choice.keep))
+        self._reject_button = ctk.CTkButton(
+            top, width=90, fg_color=ERROR, hover_color="#c24431", text_color="#ffffff",
+            command=lambda: self.mark_selected(Choice.reject))
+        self._sort_button.pack(side=tk.RIGHT)
+        self._select_button.pack(side=tk.RIGHT, padx=8)
         self._note = ctk.CTkLabel(top, text="", text_color=FG_DIM, font=ctk.CTkFont(size=12))
         self._note.pack(side=tk.LEFT)
-        ctk.CTkButton(top, text="Sort again", width=100, command=self.reload,
-                      fg_color=BG_INPUT, hover_color=BORDER, text_color=FG,
-                      border_width=1, border_color=BORDER).pack(side=tk.RIGHT)
 
         self._canvas = tk.Canvas(self, bg=BG_SURFACE, highlightthickness=0,
                                  yscrollincrement=TILE_HEIGHT // 3)
@@ -73,6 +89,20 @@ class GalleryView(ctk.CTkFrame):
     def reload(self) -> None:
         """Sort by the newest chances. Photos with a choice leave the gallery."""
         self._photos = self._get_photos()
+        self._selected.clear()
+        self._range_start = 0
+        self._show_toolbar()
+        self._canvas.yview_moveto(0)
+        self.draw()
+
+    def _show_toolbar(self) -> None:
+        count = len(self._selected)
+        state = tk.NORMAL if count else tk.DISABLED
+        self._reject_button.configure(text=f"Reject {count:,}", state=state)
+        self._keep_button.configure(text=f"Keep {count:,}", state=state)
+        if self._selecting:
+            self._note.configure(text="Click photos to select them. Shift-click selects a range.")
+            return
         if not self._photos:
             note = "Every photo has a choice."
         elif self._photos[0][1] is None:
@@ -81,8 +111,42 @@ class GalleryView(ctk.CTkFrame):
             note = "Likeliest rejects first."
         self._note.configure(text=f"{note}  Left-click rejects, right-click keeps, "
                                   "the same click again takes it back.")
-        self._canvas.yview_moveto(0)
+
+    # ── Selecting several ──────────────────────────────────────
+
+    def toggle_selecting(self) -> None:
+        """Switch between clicks that choose and clicks that select."""
+        self._selecting = not self._selecting
+        self._selected.clear()
+        self._range_start = 0
+        if self._selecting:
+            self._select_button.configure(text="Done", fg_color=ACCENT, hover_color=ACCENT_HOVER)
+            self._keep_button.pack(side=tk.RIGHT, before=self._note)
+            self._reject_button.pack(side=tk.RIGHT, padx=8, before=self._note)
+        else:
+            self._select_button.configure(text="Select several", fg_color=BG_INPUT,
+                                          hover_color=BORDER)
+            self._keep_button.pack_forget()
+            self._reject_button.pack_forget()
+        self._show_toolbar()
         self.draw()
+
+    def mark_selected(self, choice: Choice) -> None:
+        if not self.enabled or not self._selected:
+            return
+        self._on_mark([photo for photo, _ in self._photos if photo in self._selected], choice)
+        self._selected.clear()
+        self._show_toolbar()
+        self.draw()
+
+    def _select(self, place: int, to_here: bool) -> None:
+        if to_here:
+            first, last = sorted((self._range_start, place))
+            self._selected.update(photo for photo, _ in self._photos[first:last + 1])
+        else:
+            self._selected ^= {self._photos[place][0]}
+            self._range_start = place
+        self._show_toolbar()
 
     def release_files(self) -> None:
         """Close every photo file, so that Windows lets the photos be moved or deleted."""
@@ -178,6 +242,14 @@ class GalleryView(ctk.CTkFrame):
             canvas.create_text(x + 42, y + 11, text=BADGES[choice], fill="#ffffff",
                                font=("", 9, "bold"))
 
+        if photo in self._selected:
+            canvas.create_rectangle(x + 1, y + 1, x + THUMB - 1, y + THUMB - 1,
+                                    outline=ACCENT, width=6)
+            canvas.create_oval(x + THUMB - 32, y + 8, x + THUMB - 8, y + 32,
+                               fill=ACCENT, outline="#ffffff", width=2)
+            canvas.create_text(x + THUMB - 20, y + 20, text="\u2713", fill="#ffffff",
+                               font=("", 11, "bold"))
+
         kind = self._type_of(photo)
         score = "Not compared yet" if chance is None else f"{chance:.0%} likely reject"
         canvas.create_text(x, y + THUMB + 5, text=score, fill=FG, anchor=tk.NW, font=("", 10))
@@ -202,7 +274,10 @@ class GalleryView(ctk.CTkFrame):
         for place in self._visible():
             left, top = self._corner(place)
             if left <= x < left + THUMB and top <= y < top + THUMB + CAPTION:
-                photo = self._photos[place][0]
-                self._on_mark(photo, None if self._choice_of(photo) is choice else choice)
+                if self._selecting:
+                    self._select(place, to_here=bool(event.state & SHIFT))
+                else:
+                    photo = self._photos[place][0]
+                    self._on_mark([photo], None if self._choice_of(photo) is choice else choice)
                 self.draw()
                 return
