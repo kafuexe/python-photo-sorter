@@ -13,7 +13,7 @@ from .theme import (BG, BG_SURFACE, BG_INPUT, FG, FG_DIM, FG_HEADING,
                     ACCENT, ACCENT_HOVER, SUCCESS, BORDER)
 from .format_help_window import show_format_help
 from .widgets.directory_entry import DirectoryEntry
-from .widgets.checkbutton_group import CheckbuttonGroup
+from .widgets.file_type_selector import FileTypeSelector
 from .file_counter import FileCounter
 from .processing_controller import ProcessingController
 
@@ -150,9 +150,9 @@ class AppWindow(ctk.CTk):
         types_inner = ctk.CTkFrame(types_section, fg_color=BG_SURFACE, corner_radius=8)
         types_inner.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
 
-        self._file_types = CheckbuttonGroup(types_inner, self._registry.get_all_extensions(),
+        self._file_types = FileTypeSelector(types_inner, self._registry.get_all_extensions(),
                                             on_change=self._on_input_changed)
-        self._file_types.pack(anchor=tk.W, padx=12, pady=10)
+        self._file_types.pack(fill=tk.BOTH, expand=True, padx=12, pady=10)
 
         # ── Progress ──
         self._progress_frame = ctk.CTkFrame(self, fg_color=BG_SURFACE, corner_radius=8, height=36)

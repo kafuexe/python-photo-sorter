@@ -25,8 +25,39 @@ whose README says: "You are free to use these media files however you wish."
 | Nokia 6.1.mp4 | mp4 | Nokia 6.1 |
 | Sony ILCE-7M3 (A7M3).mp4 | mp4 | Sony A7 III |
 | sample.3gp | 3gp | 3GP sample |
+| Issue 649.avif | avif | converted photo |
+| balloon.jp2 | jp2 | software; date in XMP |
+| Kodak DC50.kdc | kdc | Kodak DC50 |
+| sample_3GPP2.3g2 | 3g2 | 3GPP2 sample |
+| sample_iPod.m4v | m4v | iPod video sample |
+| Sony ILCE-7M3 (A7M3).mts | mts | Sony A7 III |
 | MVI_4823.AVI | avi | Canon camera |
 | 100_0306.AVI | avi | Kodak camera |
+
+### Cut to save space
+
+The start of larger files from the same collection. The dates are at the start of
+the file, so they read the same as in the whole file. These do not open as pictures or
+play in full.
+
+| File | Folder there | Kept |
+|---|---|---|
+| Sony ILCE-7M3 (A7M3).arw | arw | first 128 KB |
+| Canon EOS 70D.cr2 | cr2 | first 128 KB |
+| Canon EOS R3.cr3 | cr3 | first 128 KB |
+| Kodak DCS Pro SLRn.dcr | dcr | first 128 KB |
+| Ricoh GR.dng | dng | first 128 KB |
+| Nikon D70.nef | nef | first 128 KB |
+| Olympus E-M10.orf | orf | first 128 KB |
+| Pentax K-x.pef | pef | first 128 KB |
+| Fujifilm X-E1.raf | raf | first 128 KB |
+| Panasonic DMC-GF7.rw2 | rw2 | first 128 KB |
+| Leica D-LUX (Typ 109).rwl | rwl | first 128 KB |
+| Samsung NX500.srw | srw | first 128 KB |
+| Sigma DP1 Quattro.x3f | x3f | first 128 KB |
+| Sony ILCE-7M4 (A7M4).HIF | heif | first 128 KB |
+| Sony ILCE-7M4 (A7M4).heif | heif | first 128 KB |
+| 20190706142908.m2ts | m2ts | first 1 MB |
 
 The expected dates in the tests come from that collection's metadata files
 (written by metadata-extractor) and from ffprobe, not from this app.
