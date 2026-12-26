@@ -119,3 +119,9 @@ class TestProcessingConfigEdgeCases:
         # Even if we somehow pass dry_run in the dict, it should be ignored
         c = ProcessingConfig.from_dict({"input_dir": "/a", "output_dir": "/b", "dry_run": True})
         assert c.dry_run is False
+
+
+def test_ignore_patterns_round_trip_and_default_to_none():
+    assert ProcessingConfig(input_dir="a", output_dir="b").ignore_patterns == []
+    config = ProcessingConfig(input_dir="a", output_dir="b", ignore_patterns=["^IMG", "thumbs/"])
+    assert ProcessingConfig.from_dict(config.to_dict()).ignore_patterns == ["^IMG", "thumbs/"]

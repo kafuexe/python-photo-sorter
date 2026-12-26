@@ -1,8 +1,8 @@
 import threading
 import tkinter as tk
-from itertools import chain
 from pathlib import Path
 
+from ..utils.ignore_rules import IgnoreRules
 from ..utils.paths import distinct_folders
 
 
@@ -13,12 +13,13 @@ class FileCounter:
 
     def __init__(self, window: tk.Misc, file_count_var: tk.StringVar,
                  status_var: tk.StringVar,
-                 get_input_dirs, get_extensions, is_processing):
+                 get_input_dirs, get_extensions, get_ignore_patterns, is_processing):
         self._window = window
         self._file_count_var = file_count_var
         self._status_var = status_var
         self._get_input_dirs = get_input_dirs
         self._get_extensions = get_extensions
+        self._get_ignore_patterns = get_ignore_patterns
         self._is_processing = is_processing
         self._after_id = None
         self._generation = 0
@@ -32,6 +33,7 @@ class FileCounter:
 
     def _run(self) -> None:
         self._after_id = None
+        self._generation += 1  # a count still running is out of date
 
         input_dirs = [Path(d) for d in self._get_input_dirs()]
         found_dirs = [d for d in input_dirs if d.is_dir()]
@@ -43,32 +45,42 @@ class FileCounter:
             self._status_var.set("Ready")
             return
 
+        try:
+            rules = IgnoreRules(self._get_ignore_patterns())
+        except ValueError:
+            self._file_count_var.set("Fix the invalid ignore pattern")
+            return
+
         ext_set = {f".{e.lower().lstrip('.')}" for e in extensions}
-        self._generation += 1
         gen = self._generation
         self._file_count_var.set("Scanning...")
-        threading.Thread(target=self._count, args=(found_dirs, ext_set, gen, missing), daemon=True).start()
+        threading.Thread(target=self._count, args=(found_dirs, ext_set, rules, gen, missing),
+                         daemon=True).start()
 
-    def _count(self, input_dirs: list[Path], ext_set: set, generation: int, missing: int) -> None:
-        count = 0
+    def _count(self, input_dirs: list[Path], ext_set: set, rules: IgnoreRules,
+               generation: int, missing: int) -> None:
+        count = ignored = 0
         folders = distinct_folders(input_dirs)
-        for f in chain.from_iterable(folder.rglob("*") for folder in folders):
+        for root, f in ((folder, f) for folder in folders for f in folder.rglob("*")):
             if generation != self._generation:
                 return
             if f.is_file() and f.suffix.lower() in ext_set:
+                if rules.matches(f, root):
+                    ignored += 1
+                    continue
                 count += 1
                 if count >= self._FILE_COUNT_LIMIT:
-                    self._window.after(0, self._done, count, generation, missing)
+                    self._window.after(0, self._done, count, ignored, generation, missing)
                     return
-        self._window.after(0, self._done, count, generation, missing)
+        self._window.after(0, self._done, count, ignored, generation, missing)
 
-    def _done(self, count: int, generation: int, missing: int) -> None:
+    def _done(self, count: int, ignored: int, generation: int, missing: int) -> None:
         if generation != self._generation:
             return
-        if count >= self._FILE_COUNT_LIMIT:
-            text = f"Found {count:,}+ files"
-        else:
-            text = f"Found {count} file{'s' if count != 1 else ''}"
+        more = "+" if count >= self._FILE_COUNT_LIMIT else ""
+        text = f"Found {count:,}{more} file{'s' if count != 1 else ''}"
+        if ignored:
+            text += f" ({ignored:,}{more} ignored)"
         if missing:
             text += f" ({missing} source folder{'s' if missing != 1 else ''} not found)"
         self._file_count_var.set(text)

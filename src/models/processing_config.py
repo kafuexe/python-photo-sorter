@@ -16,10 +16,13 @@ class ProcessingConfig:
     dry_run: bool = False
     input_dirs: list[Path] = None  # every source folder; defaults to just input_dir
     same_name: str = SKIP  # see same_name.py
+    ignore_patterns: list[str] = None
 
     def __post_init__(self):
         if self.selected_extensions is None:
             self.selected_extensions = []
+        if self.ignore_patterns is None:
+            self.ignore_patterns = []
         self.input_dir = Path(self.input_dir)
         self.output_dir = Path(self.output_dir)
         self.input_dirs = [Path(d) for d in self.input_dirs or [self.input_dir]]
@@ -34,6 +37,7 @@ class ProcessingConfig:
             "handle_unknown": self.handle_unknown,
             "unknown_folder_name": self.unknown_folder_name,
             "same_name": self.same_name,
+            "ignore_patterns": self.ignore_patterns,
         }
 
     @classmethod
@@ -48,4 +52,5 @@ class ProcessingConfig:
             unknown_folder_name=data.get("unknown_folder_name", ".unknown"),
             input_dirs=data.get("input_dirs"),
             same_name=data.get("same_name", SKIP),
+            ignore_patterns=data.get("ignore_patterns", []),
         )
