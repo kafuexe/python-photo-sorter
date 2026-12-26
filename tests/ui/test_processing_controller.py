@@ -1,0 +1,103 @@
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+
+from src.models.file_result import FileResult, FileStatus
+from src.ui.processing_controller import ProcessingController
+
+WIDGETS = (
+    "btn_move", "btn_copy", "btn_dry_run", "progress_frame", "progress_bar",
+    "progress_label", "timing_label", "breakdown_label", "current_file_label",
+    "tree_frame", "tree_view", "tree_summary_label", "status_var",
+)
+
+
+class FakeWindow:
+    """Holds after() callbacks until the test runs them."""
+
+    def __init__(self):
+        self.pending = {}
+        self._next_id = 0
+
+    def after(self, _ms, callback, *args):
+        self._next_id += 1
+        self.pending[self._next_id] = (callback, args)
+        return self._next_id
+
+    def after_cancel(self, after_id):
+        del self.pending[after_id]
+
+    def run_pending(self):
+        pending, self.pending = self.pending, {}
+        for callback, args in pending.values():
+            callback(*args)
+
+
+@pytest.fixture
+def window():
+    return FakeWindow()
+
+
+@pytest.fixture
+def controller(window):
+    return ProcessingController(
+        window=window,
+        processing_service=MagicMock(),
+        log_service=MagicMock(),
+        get_input_dir=lambda: "in",
+        get_output_dir=lambda: "out",
+        get_extensions=lambda: ["jpg"],
+        get_format=lambda: "%Y",
+        get_unknown=lambda: True,
+        **{name: MagicMock() for name in WIDGETS},
+    )
+
+
+def sorted_file(i):
+    name = f"{i}.jpg"
+    return FileResult(Path("in") / name, Path("out") / "2024" / name, FileStatus.success)
+
+
+def label_text(label):
+    return label.configure.call_args.kwargs["text"]
+
+
+def test_many_files_are_drawn_once_with_the_latest_state(controller, window):
+    controller._on_total(500)
+    controller._progress_label.reset_mock()
+
+    for i in range(500):
+        controller._on_progress_dry(sorted_file(i))
+    window.run_pending()
+
+    controller._progress_bar.set.assert_called_once_with(1.0)
+    controller._progress_label.configure.assert_called_once_with(text="500/500")
+    assert "500 sorted" in label_text(controller._breakdown_label)
+    assert "499.jpg" in label_text(controller._current_file_label)
+
+
+def test_files_after_a_redraw_are_drawn_too(controller, window):
+    controller._on_total(2)
+    for i in range(2):
+        controller._on_progress(sorted_file(i))
+        window.run_pending()
+
+    assert controller._progress_bar.set.call_count == 2
+    assert label_text(controller._progress_label) == "2/2"
+
+
+def test_every_file_is_added_to_the_preview(controller):
+    for i in range(50):
+        controller._on_progress_dry(sorted_file(i))
+
+    assert controller._tree_view.insert.call_count == 51  # the 2024 folder and its files
+
+
+def test_a_waiting_redraw_does_not_replace_the_final_status(controller, window):
+    controller._on_progress_dry(sorted_file(0))
+    controller._on_complete_dry([sorted_file(0)], stats=None)
+    window.run_pending()
+
+    controller._status_var.set.assert_called_once()
+    assert "Dry run complete" in controller._status_var.set.call_args.args[0]
