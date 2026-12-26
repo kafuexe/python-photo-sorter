@@ -15,6 +15,9 @@ from ..services.processing_service import ProcessingService
 
 logger = logging.getLogger(__name__)
 
+# Drawing the progress takes longer than reading a photo, so it is not done per file.
+REDRAW_INTERVAL_MS = 100
+
 
 class ProcessingController:
     """Handles validation, threaded processing, progress updates, and completion."""
@@ -63,6 +66,8 @@ class ProcessingController:
         self._unknown_count = 0
         self._skipped_count = 0
         self._error_count = 0
+        self._latest_result: FileResult | None = None
+        self._redraw_id: str | None = None
         self._tree_nodes: dict[str, str] = {}  # path -> tree node id
 
     @property
@@ -251,6 +256,20 @@ class ProcessingController:
         elif result.status == FileStatus.error:
             self._error_count += 1
 
+        self._latest_result = result
+        if self._redraw_id is None:
+            self._redraw_id = self._window.after(REDRAW_INTERVAL_MS, self._draw_progress)
+
+    def _cancel_redraw(self) -> None:
+        if self._redraw_id is not None:
+            self._window.after_cancel(self._redraw_id)
+            self._redraw_id = None
+
+    def _draw_progress(self) -> None:
+        """Show the counts so far and the latest file."""
+        self._redraw_id = None
+        result = self._latest_result
+
         # Progress bar and count
         if self._total_count > 0:
             self._progress_bar.set(self._processed_count / self._total_count)
@@ -317,6 +336,7 @@ class ProcessingController:
 
     def _on_complete_dry(self, results: list[FileResult], stats) -> None:
         """Handle dry run completion."""
+        self._cancel_redraw()
         self._processing = False
         self._dry_run_active = False
         self._btn_move.configure(state=tk.NORMAL)
@@ -340,6 +360,7 @@ class ProcessingController:
         logger.info("Dry run complete: %s", summary)
 
     def _on_complete(self, results: list[FileResult], stats, log_path) -> None:
+        self._cancel_redraw()
         self._processing = False
         self._btn_move.configure(state=tk.NORMAL)
         self._btn_copy.configure(state=tk.NORMAL)
