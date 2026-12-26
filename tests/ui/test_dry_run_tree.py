@@ -42,8 +42,9 @@ def controller(root, tree, source, tmp_path):
     out = tmp_path / "out"
     controller = ProcessingController(
         window=root, processing_service=MagicMock(), log_service=MagicMock(),
-        get_input_dir=lambda: str(source.parent), get_output_dir=lambda: str(out),
+        get_input_dirs=lambda: [str(source.parent)], get_output_dir=lambda: str(out),
         get_extensions=lambda: [".jpg"], get_format=lambda: "%Y", get_unknown=lambda: True,
+        get_same_name=lambda: "skip",
         tree_view=tree, **{name: MagicMock() for name in WIDGETS},
     )
     controller._on_progress_dry(

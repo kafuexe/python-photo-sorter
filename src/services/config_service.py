@@ -1,19 +1,24 @@
+import copy
 import json
 import logging
 import sys
 from pathlib import Path
 
 from ..errors.exceptions import ConfigError
+from ..models.same_name import NUMBER
 
 logger = logging.getLogger(__name__)
 
 DEFAULTS = {
     "input_dir": "",
+    "source_mode": "single",
+    "source_list": [],
     "output_dir": "",
     "date_format": "%Y/%m/%d",
     "selected_extensions": ["jpg", "png", "webp", "mov", "avi", "mp4"],
     "handle_unknown": True,
     "unknown_folder_name": ".unknown",
+    "same_name": NUMBER,
 }
 
 
@@ -48,4 +53,4 @@ class ConfigService:
             raise ConfigError(f"Failed to save config: {e}") from e
 
     def get_defaults(self) -> dict:
-        return dict(DEFAULTS)
+        return copy.deepcopy(DEFAULTS)
