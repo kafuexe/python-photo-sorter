@@ -1,4 +1,5 @@
 import logging
+import queue
 import threading
 import time
 import tkinter as tk
@@ -10,8 +11,11 @@ import customtkinter as ctk
 
 from ..models.file_result import FileResult, FileStatus
 from ..models.processing_config import ProcessingConfig
+from ..models.same_name import NameConflict
 from ..services.log_service import LogService
 from ..services.processing_service import ProcessingService
+from ..utils.open_file import open_with_default_app
+from .name_conflict_window import NameConflictWindow
 
 logger = logging.getLogger(__name__)
 
@@ -25,8 +29,8 @@ class ProcessingController:
     def __init__(self, window: tk.Misc,
                  processing_service: ProcessingService,
                  log_service: LogService,
-                 get_input_dir, get_output_dir, get_extensions,
-                 get_format, get_unknown,
+                 get_input_dirs, get_output_dir, get_extensions,
+                 get_format, get_unknown, get_same_name,
                  btn_move: ctk.CTkButton, btn_copy: ctk.CTkButton,
                  btn_dry_run: ctk.CTkButton,
                  progress_frame: ctk.CTkFrame, progress_bar: ctk.CTkProgressBar,
@@ -38,11 +42,12 @@ class ProcessingController:
         self._window = window
         self._processing_service = processing_service
         self._log_service = log_service
-        self._get_input_dir = get_input_dir
+        self._get_input_dirs = get_input_dirs
         self._get_output_dir = get_output_dir
         self._get_extensions = get_extensions
         self._get_format = get_format
         self._get_unknown = get_unknown
+        self._get_same_name = get_same_name
         self._btn_move = btn_move
         self._btn_copy = btn_copy
         self._btn_dry_run = btn_dry_run
@@ -68,7 +73,10 @@ class ProcessingController:
         self._error_count = 0
         self._latest_result: FileResult | None = None
         self._redraw_id: str | None = None
+        self._number_the_rest = False
         self._tree_nodes: dict[str, str] = {}  # path -> tree node id
+        self._tree_sources: dict[str, Path] = {}  # file node id -> source file
+        self._tree_view.bind("<Double-1>", self._on_tree_double_click)
 
     @property
     def is_processing(self) -> bool:
@@ -105,11 +113,12 @@ class ProcessingController:
 
         # Setup tree view
         self._tree_nodes.clear()
+        self._tree_sources.clear()
         for item in self._tree_view.get_children():
             self._tree_view.delete(item)
         self._tree_summary_label.configure(text="")
         self._tree_frame.grid()
-        self._window.minsize(850, 700)
+        self._window.fit_height()
 
         logger.info("Starting dry run")
 
@@ -159,6 +168,7 @@ class ProcessingController:
         self._breakdown_label.configure(text="\u2713 0 sorted  \u2b21 0 unknown  \u2298 0 skipped  \u2717 0 errors")
         self._current_file_label.configure(text="")
         self._progress_frame.grid()
+        self._number_the_rest = False
         logger.info("Starting %s operation", action)
 
         self._current_config = self._build_config(action)
@@ -169,14 +179,15 @@ class ProcessingController:
         ).start()
 
     def _validate(self) -> bool:
-        input_dir = self._get_input_dir()
+        input_dirs = self._get_input_dirs()
         output_dir = self._get_output_dir()
 
-        if not input_dir or not output_dir:
+        if not input_dirs or not output_dir:
             messagebox.showerror("Error", "Select input and output directories.")
             return False
-        if not Path(input_dir).is_dir():
-            messagebox.showerror("Error", "Input directory does not exist.")
+        missing = [d for d in input_dirs if not Path(d).is_dir()]
+        if missing:
+            messagebox.showerror("Error", "Input directory does not exist:\n" + "\n".join(missing))
             return False
         if not self._get_extensions():
             messagebox.showerror("Error", "Select at least one file type.")
@@ -184,13 +195,16 @@ class ProcessingController:
         return True
 
     def _build_config(self, action: str) -> ProcessingConfig:
+        input_dirs = self._get_input_dirs()
         return ProcessingConfig(
-            input_dir=Path(self._get_input_dir()),
+            input_dir=input_dirs[0],
+            input_dirs=input_dirs,
             output_dir=Path(self._get_output_dir()),
             date_format=self._get_format(),
             action=action,
             selected_extensions=self._get_extensions(),
             handle_unknown=self._get_unknown(),
+            same_name=self._get_same_name(),
         )
 
     def _run(self, config: ProcessingConfig) -> None:
@@ -211,8 +225,12 @@ class ProcessingController:
         def on_total(total: int) -> None:
             self._window.after(0, self._on_total, total)
 
-        results, stats = self._processing_service.process(config, on_progress=on_progress,
-                                                          on_total=on_total)
+        results, stats = self._processing_service.process(
+            config,
+            on_progress=on_progress,
+            on_total=on_total,
+            on_conflict=self._ask_name,
+        )
 
         if log_path is not None:
             try:
@@ -221,6 +239,27 @@ class ProcessingController:
                 logger.error("Failed to finalize log: %s", e)
 
         self._window.after(0, self._on_complete, results, stats, log_path)
+
+    def _ask_name(self, conflict: NameConflict) -> Path | None:
+        """Ask the user from the background thread, which waits for the answer."""
+        if self._number_the_rest:
+            return conflict.numbered
+
+        answers: queue.Queue[Path | None] = queue.Queue()
+
+        def on_answer(path: Path | None, number_the_rest: bool) -> None:
+            self._number_the_rest = number_the_rest
+            answers.put(path)
+
+        def show() -> None:
+            try:
+                NameConflictWindow(self._window, conflict, on_answer)
+            except Exception:
+                logger.exception("Could not ask about %s, leaving it in place", conflict.source)
+                answers.put(None)
+
+        self._window.after(0, show)
+        return answers.get()
 
     def _run_dry(self, config: ProcessingConfig) -> None:
         """Run dry run processing in background thread."""
@@ -306,10 +345,10 @@ class ProcessingController:
 
         # Add to tree view if there's a destination
         if result.destination:
-            self._add_to_tree(result.destination)
+            self._add_to_tree(result.destination, result.source)
 
-    def _add_to_tree(self, dest: Path) -> None:
-        """Add a destination path to the tree view."""
+    def _add_to_tree(self, dest: Path, source: Path) -> None:
+        """Add a destination path to the tree view, remembering its source file."""
         output_dir = Path(self._get_output_dir())
         try:
             rel_path = dest.relative_to(output_dir)
@@ -332,7 +371,20 @@ class ProcessingController:
                     open=False,  # Start collapsed
                 )
                 self._tree_nodes[current_path] = node_id
+                if is_file:
+                    self._tree_sources[node_id] = source
             parent_id = self._tree_nodes[current_path]
+
+    def _on_tree_double_click(self, event: tk.Event) -> None:
+        """Open the double-clicked picture; folders keep their expand/collapse."""
+        source = self._tree_sources.get(self._tree_view.identify_row(event.y))
+        if source is None:
+            return
+        try:
+            open_with_default_app(source)
+        except OSError as e:
+            logger.error("Could not open %s: %s", source, e)
+            messagebox.showerror("Error", f"Could not open {source.name}.\n\n{e}")
 
     def _on_complete_dry(self, results: list[FileResult], stats) -> None:
         """Handle dry run completion."""

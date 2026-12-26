@@ -5,6 +5,7 @@ from tkinter import messagebox, ttk
 import customtkinter as ctk
 from pathlib import Path
 
+from ..models.same_name import ASK, NUMBER, SKIP
 from ..services.config_service import ConfigService
 from ..services.log_service import LogService
 from ..services.processing_service import ProcessingService
@@ -15,6 +16,7 @@ from .theme import (BG, BG_SURFACE, BG_INPUT, FG, FG_DIM, FG_HEADING,
 from .format_help_window import show_format_help
 from .widgets.directory_entry import DirectoryEntry
 from .widgets.file_type_selector import FileTypeSelector
+from .widgets.source_selector import MULTIPLE, SourceSelector
 from .file_counter import FileCounter
 from .processing_controller import ProcessingController
 from .review_window import ReviewWindow
@@ -22,6 +24,14 @@ from .review_window import ReviewWindow
 logger = logging.getLogger(__name__)
 
 FORMAT_HINT = "e.g. %Y/%m/%d \u2192 2024/01/15"
+
+WINDOW_WIDTH = 850
+BASE_HEIGHT = 550
+SOURCE_LIST_HEIGHT = 80  # extra room the source list needs over a single entry
+PREVIEW_HEIGHT = 225
+SCREEN_MARGIN = 80  # title bar and taskbar
+
+SAME_NAME_LABELS = {NUMBER: "Add (2)", ASK: "Ask me", SKIP: "Skip"}
 
 ctk.set_appearance_mode("dark")
 
@@ -42,8 +52,6 @@ class AppWindow(ctk.CTk):
         self._review: ReviewWindow | None = None
 
         self.title("Photo Sorter")
-        w, h = 850, 475
-        self.minsize(w, h)
         self.protocol("WM_DELETE_WINDOW", self._on_closing)
 
         # Window icon — support both normal and PyInstaller-bundled paths
@@ -62,6 +70,7 @@ class AppWindow(ctk.CTk):
         self._start_autosave()
 
         # Center on screen
+        w, h = WINDOW_WIDTH, self.fit_height()
         self.update_idletasks()
         sw = self.winfo_screenwidth()
         sh = self.winfo_screenheight()
@@ -81,8 +90,9 @@ class AppWindow(ctk.CTk):
         dir_inner.pack(fill=tk.X, pady=(4, 0))
         dir_inner.grid_columnconfigure(0, weight=1)
 
-        self._input_dir = DirectoryEntry(dir_inner, "Source:", on_change=self._on_input_changed)
-        self._input_dir.grid(row=0, column=0, sticky=tk.EW, padx=12, pady=(10, 4))
+        self._sources = SourceSelector(dir_inner, on_change=self._on_input_changed,
+                                       on_mode_change=self.fit_height)
+        self._sources.grid(row=0, column=0, sticky=tk.EW, padx=12, pady=(10, 4))
 
         self._output_dir = DirectoryEntry(dir_inner, "Output:")
         self._output_dir.grid(row=1, column=0, sticky=tk.EW, padx=12, pady=(4, 10))
@@ -146,7 +156,17 @@ class AppWindow(ctk.CTk):
         ctk.CTkCheckBox(opts_inner, text="Move unknown dates to separate folder",
                         variable=self._unknown_var,
                         fg_color=ACCENT, hover_color=ACCENT,
-                        text_color=FG).pack(anchor=tk.W, padx=12, pady=10)
+                        text_color=FG).pack(anchor=tk.W, padx=12, pady=(10, 6))
+
+        same_name_row = ctk.CTkFrame(opts_inner, fg_color="transparent")
+        same_name_row.pack(fill=tk.X, padx=12, pady=(0, 10))
+        ctk.CTkLabel(same_name_row, text="Same name, different photo:",
+                     text_color=FG).pack(side=tk.LEFT, padx=(0, 8))
+        self._same_name = ctk.CTkSegmentedButton(
+            same_name_row, values=list(SAME_NAME_LABELS.values()),
+            fg_color=BG_INPUT, unselected_color=BG_INPUT, unselected_hover_color=BORDER,
+            selected_color=ACCENT, selected_hover_color=ACCENT_HOVER, text_color=FG)
+        self._same_name.pack(side=tk.LEFT)
 
         # File types (right column)
         types_section = self._section(settings_frame, "File Types")
@@ -285,11 +305,12 @@ class AppWindow(ctk.CTk):
             window=self,
             processing_service=self._processing_service,
             log_service=self._log_service,
-            get_input_dir=self._input_dir.get,
+            get_input_dirs=self._sources.get_active,
             get_output_dir=self._output_dir.get,
             get_extensions=self._file_types.get_selected,
             get_format=self._format_var.get,
             get_unknown=self._unknown_var.get,
+            get_same_name=self._get_same_name,
             btn_move=self._btn_move,
             btn_copy=self._btn_copy,
             btn_dry_run=self._btn_dry_run,
@@ -309,10 +330,27 @@ class AppWindow(ctk.CTk):
             window=self,
             file_count_var=self._file_count_var,
             status_var=self._status_var,
-            get_input_dir=self._input_dir.get,
+            get_input_dirs=self._sources.get_active,
             get_extensions=self._file_types.get_selected,
             is_processing=lambda: self._processor.is_processing,
         )
+
+    def fit_height(self) -> int:
+        """Set the smallest window height that shows every visible section."""
+        height = BASE_HEIGHT
+        if self._sources.mode == MULTIPLE:
+            height += SOURCE_LIST_HEIGHT
+        if self._tree_frame.winfo_manager():
+            height += PREVIEW_HEIGHT
+        # On small or scaled-up screens the preview shrinks instead of the window overflowing.
+        screen = int(self.winfo_screenheight() / self._get_window_scaling())
+        height = min(height, screen - SCREEN_MARGIN)
+        self.minsize(WINDOW_WIDTH, height)
+        return height
+
+    def _get_same_name(self) -> str:
+        label = self._same_name.get()
+        return next(value for value, text in SAME_NAME_LABELS.items() if text == label)
 
     def _on_input_changed(self) -> None:
         self._counter.schedule()
@@ -343,19 +381,28 @@ class AppWindow(ctk.CTk):
 
     def _load_config(self) -> None:
         config = self._config_service.load()
-        self._input_dir.set(config.get("input_dir", ""))
+        self._sources.load(
+            mode=config.get("source_mode", "single"),
+            single_folder=config.get("input_dir", ""),
+            folders=config.get("source_list", []),
+        )
         self._output_dir.set(config.get("output_dir", ""))
         self._format_var.set(config.get("date_format", "%Y/%m/%d"))
         self._file_types.set_selected(config.get("selected_extensions", []))
         self._unknown_var.set(config.get("handle_unknown", True))
+        same_name = config.get("same_name")
+        self._same_name.set(SAME_NAME_LABELS.get(same_name, SAME_NAME_LABELS[NUMBER]))
 
     def _get_current_config(self) -> dict:
         return {
-            "input_dir": self._input_dir.get(),
+            "input_dir": self._sources.single_folder,
+            "source_mode": self._sources.mode,
+            "source_list": self._sources.folders,
             "output_dir": self._output_dir.get(),
             "date_format": self._format_var.get(),
             "selected_extensions": self._file_types.get_selected(),
             "handle_unknown": self._unknown_var.get(),
+            "same_name": self._get_same_name(),
         }
 
     def _save_config(self) -> None:
