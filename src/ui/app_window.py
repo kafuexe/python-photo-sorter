@@ -27,6 +27,7 @@ WINDOW_WIDTH = 850
 BASE_HEIGHT = 550
 SOURCE_LIST_HEIGHT = 80  # extra room the source list needs over a single entry
 PREVIEW_HEIGHT = 225
+SCREEN_MARGIN = 80  # title bar and taskbar
 
 SAME_NAME_LABELS = {NUMBER: "Add (2)", ASK: "Ask me", SKIP: "Skip"}
 
@@ -329,6 +330,9 @@ class AppWindow(ctk.CTk):
             height += SOURCE_LIST_HEIGHT
         if self._tree_frame.winfo_manager():
             height += PREVIEW_HEIGHT
+        # On small or scaled-up screens the preview shrinks instead of the window overflowing.
+        screen = int(self.winfo_screenheight() / self._get_window_scaling())
+        height = min(height, screen - SCREEN_MARGIN)
         self.minsize(WINDOW_WIDTH, height)
         return height
 
