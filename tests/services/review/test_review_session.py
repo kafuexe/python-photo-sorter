@@ -1,0 +1,212 @@
+import os
+import threading
+
+import pytest
+
+from src.models.review import Choice
+from src.services.review.review_session import ReviewSession
+from src.steps import FileFinder
+
+
+def open_session(folder):
+    return ReviewSession(folder, FileFinder())
+
+
+def scanned(folder):
+    session = open_session(folder)
+    session.scan(threading.Event())
+    return session
+
+
+def choose_by_name(session, count):
+    """Reject the black photos and keep the others. Returns the photos shown."""
+    shown = []
+    for _ in range(count):
+        photo = session.current
+        shown.append(photo)
+        session.choose(Choice.reject if "black" in photo.key else Choice.keep)
+        session.learn()
+    return shown
+
+
+def files(folder):
+    return {p.relative_to(folder).as_posix() for p in folder.rglob("*.jpg")}
+
+
+def test_choosing_leaves_every_file_in_place(library):
+    before = files(library)
+    session = scanned(library)
+    choose_by_name(session, 60)
+    assert session.current is None
+    assert files(library) == before
+
+
+def test_photos_like_the_rejected_ones_come_first(library):
+    session = scanned(library)
+    choose_by_name(session, 12)
+    next_ones = choose_by_name(session, 12)
+    # 24 of 60 are black, so a random order would show about 5.
+    assert sum("black" in p.key for p in next_ones) >= 8
+
+
+def test_estimate_appears_and_is_close(library):
+    session = scanned(library)
+    choose_by_name(session, 3)
+    assert session.summary().estimated is None
+    choose_by_name(session, 17)
+    summary = session.summary()
+    assert 22 <= summary.estimated <= 26
+    assert summary.estimated_bytes > summary.rejected_bytes
+
+
+def test_back_shows_the_earlier_photo_and_changes_its_choice(library):
+    session = open_session(library)
+    first, second = session.current, None
+    session.choose(Choice.reject)
+    second = session.current
+    session.choose(Choice.reject)
+    third = session.current
+
+    session.back()
+    session.back()
+    assert session.current == first
+    assert session.choice_of(first) is Choice.reject
+    assert not session.can_go_back
+
+    session.choose(Choice.keep)
+    assert session.current == second
+    session.choose(Choice.reject)
+    assert session.current == third
+    assert [p.key for p in session.rejected_photos()] == [second.key]
+
+
+def test_reopening_continues_and_reads_nothing_again(library):
+    session = scanned(library)
+    shown = choose_by_name(session, 15)
+    again = open_session(library)
+    assert again.summary().reviewed == 15
+    assert again.summary().scanned == 60
+    assert again.current not in shown
+    again.back()
+    assert again.current == shown[-1]
+
+
+def test_summary_counts_only_current_rejects(library):
+    session = open_session(library)
+    photo = session.current
+    session.choose(Choice.reject)
+    assert (session.summary().rejected, session.summary().rejected_bytes) == (1, photo.size)
+    session.back()
+    session.choose(Choice.keep)
+    assert (session.summary().rejected, session.summary().rejected_bytes) == (0, 0)
+
+
+def test_delete_removes_only_rejected_photos(library):
+    session = scanned(library)
+    shown = choose_by_name(session, 20)
+    rejected = {p.key for p in shown if "black" in p.key}
+    before = files(library)
+
+    done, problems = session.delete_rejected()
+
+    assert (done, problems) == (len(rejected), [])
+    assert files(library) == before - rejected
+    assert session.summary().rejected == 0
+
+
+def test_deleted_photos_still_teach_after_reopening(library):
+    session = scanned(library)
+    choose_by_name(session, 20)
+    session.delete_rejected()
+    again = open_session(library)
+    again.learn()
+    assert again.summary().estimated > 0
+
+
+def test_move_keeps_subfolders_and_does_not_show_the_photos_again(library):
+    session = open_session(library)
+    choose_by_name(session, 60)
+    target = library / "rejects"
+
+    done, problems = session.move_rejected(target)
+
+    assert (done, problems) == (24, [])
+    assert (target / "2024" / "black_00.jpg").exists()
+    assert open_session(library).summary().total == 36
+
+
+def test_move_never_overwrites(library, tmp_path_factory):
+    target = tmp_path_factory.mktemp("target")
+    session = open_session(library)
+    photo = session.current
+    session.choose(Choice.reject)
+    existing = target / photo.key
+    existing.parent.mkdir(exist_ok=True)
+    existing.write_text("mine")
+
+    session.move_rejected(target)
+
+    assert existing.read_text() == "mine"
+    assert existing.with_stem(f"{existing.stem} (1)").exists()
+
+
+def test_moving_into_the_reviewed_folder_itself_is_refused(library):
+    session = open_session(library)
+    session.choose(Choice.reject)
+    with pytest.raises(ValueError):
+        session.move_rejected(library)
+
+
+def test_photo_replaced_since_its_choice_is_not_deleted(library):
+    session = open_session(library)
+    photo = session.current
+    session.choose(Choice.reject)
+    photo.path.write_bytes(b"a different photo")
+
+    done, problems = session.delete_rejected()
+
+    assert done == 0 and len(problems) == 1
+    assert photo.path.exists()
+
+
+def test_missing_photo_is_reported_and_the_rest_are_deleted(library):
+    session = open_session(library)
+    first = session.current
+    session.choose(Choice.reject)
+    second = session.current
+    session.choose(Choice.reject)
+    os.remove(first.path)
+
+    done, problems = session.delete_rejected()
+
+    assert done == 1 and len(problems) == 1
+    assert not second.path.exists()
+
+
+def test_photo_on_screen_stays_after_deleting(library):
+    session = open_session(library)
+    session.choose(Choice.reject)
+    waiting = session.current
+    session.back()
+    session.choose(Choice.reject)
+    session.delete_rejected()
+    assert session.current == waiting
+
+
+def test_empty_folder_and_cancelled_scan(tmp_path, library):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert scanned(empty).current is None
+
+    cancel = threading.Event()
+    cancel.set()
+    session = open_session(library)
+    session.scan(cancel)
+    assert session.summary().scanned < 60
+
+
+def test_damaged_cache_is_rebuilt(library):
+    scanned(library)
+    (library / ".photo_sorter" / "photo_features.npz").write_bytes(b"broken")
+    assert open_session(library).summary().scanned == 0
+    assert scanned(library).summary().scanned == 60

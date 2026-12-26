@@ -15,7 +15,7 @@ a = Analysis(
         ('src/ui/assets', 'assets'),
         (ctk_path, 'customtkinter'),
     ],
-    hiddenimports=['PIL', 'exifread'],
+    hiddenimports=['PIL', 'PIL._tkinter_finder', 'exifread'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

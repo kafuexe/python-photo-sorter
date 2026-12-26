@@ -12,6 +12,7 @@ A desktop app that organizes photos and videos into date-based folders using EXI
 - Customizable date format (e.g. `%Y/%m/%d` creates `2024/01/15/`)
 - Auto-saves settings between sessions
 - Operation logging — each move/copy creates a timestamped log with full file details
+- Review photos in the output folder one by one, with suggestions that learn from what you reject
 - Modern dark UI built with CustomTkinter
 - Builds to a single shareable `.exe`
 
@@ -32,6 +33,27 @@ pip install -r requirements.txt
 ```bash
 python -m src
 ```
+
+### Reviewing photos
+
+**Review Photos** shows the pictures in the output folder one at a time.
+
+| Key | Action |
+|-----|--------|
+| ← | Reject |
+| → | Keep |
+| ↑ or Backspace | Go back, to change an earlier choice |
+
+After 10 choices, with at least 2 kept and 2 rejected, the app compares the other photos with
+your choices, by how they look and by their metadata, and shows likely rejects first. The top of
+the window shows how many photos are rejected so far and an estimate of the final number, both
+with their size.
+
+Nothing is removed while you choose. Only the photos you rejected yourself are affected by
+**Move rejected** and **Delete rejected**; deleting asks first and is permanent.
+
+Choices are saved in a `.photo_sorter` folder inside the output folder, so you can stop and
+continue later. Camera RAW files and videos are not shown.
 
 ## Building an Executable
 

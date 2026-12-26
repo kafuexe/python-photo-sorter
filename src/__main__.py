@@ -59,7 +59,7 @@ def main():
     )
 
     # 5. UI
-    app = AppWindow(config_service, processing_service, registry)
+    app = AppWindow(config_service, processing_service, registry, file_finder)
 
     def safe_exit(*_):
         logger.info("Interrupted — saving config before exit")
