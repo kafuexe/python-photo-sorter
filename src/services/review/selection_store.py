@@ -78,12 +78,17 @@ class SelectionStore:
         return set(self._moved_to)
 
     def set_choice(self, photo: Photo, choice: Choice | None, teaches: bool = True) -> None:
-        """Save a choice, or take back the earlier one when choice is None."""
-        entry = {"path": photo.key, "choice": choice.value if choice else CLEARED,
-                 "size": photo.size, "mtime": photo.mtime}
+        self.set_choices([photo], choice, teaches)
+
+    def set_choices(self, photos: list[Photo], choice: Choice | None,
+                    teaches: bool = True) -> None:
+        """Save one choice for all, or take back the earlier ones when choice is None."""
+        entries = [{"path": photo.key, "choice": choice.value if choice else CLEARED,
+                    "size": photo.size, "mtime": photo.mtime} for photo in photos]
         if not teaches:
-            entry["teaches"] = False
-        self._write(entry)
+            for entry in entries:
+                entry["teaches"] = False
+        self._write(*entries)
 
     def set_removed(self, photo: Photo, how: str, moved_to: str | None = None) -> None:
         entry = {"path": photo.key, "choice": Choice.reject.value,
@@ -94,7 +99,7 @@ class SelectionStore:
             entry["moved_to"] = moved_to
         self._write(entry)
 
-    def _write(self, entry: dict) -> None:
+    def _write(self, *entries: dict) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         with open(self._path, "a+b") as f:
             # A crash may have left half a line; do not let it swallow this one.
@@ -102,5 +107,8 @@ class SelectionStore:
                 f.seek(-1, 2)
                 if f.read(1) != b"\n":
                     f.write(b"\n")
-            f.write(json.dumps(entry, ensure_ascii=False).encode("utf-8", "surrogatepass") + b"\n")
-        self._remember(entry)
+            for entry in entries:
+                f.write(json.dumps(entry, ensure_ascii=False).encode("utf-8", "surrogatepass")
+                        + b"\n")
+        for entry in entries:
+            self._remember(entry)

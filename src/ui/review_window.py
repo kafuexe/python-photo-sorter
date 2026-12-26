@@ -233,7 +233,8 @@ class ReviewWindow(ctk.CTkToplevel):
             self._gallery.reload()
         elif self._mode.get() == GRAPH:
             if self._graph is None:
-                self._graph = GraphView(self, self._session, self._enlarge)
+                self._graph = GraphView(self, self._session, self._enlarge,
+                                        self._open_in_gallery)
             self._graph.grid(row=2, column=0, rowspan=4, sticky=tk.NSEW, padx=20)
             self._graph.lift()
             self._graph.update_idletasks()
@@ -245,14 +246,23 @@ class ReviewWindow(ctk.CTkToplevel):
     def _enlarge(self, photo: Photo) -> None:
         if not self._busy:
             large = self._loader.submit(lambda: open_picture(photo.path, LARGE_SIDE)[0])
-            LargePreview(self, large, None, photo.key)
+            LargePreview(self, large, None, photo.key, self._session.choice_of(photo),
+                         lambda choice: self._mark_in_graph(photo, choice))
+
+    def _mark_in_graph(self, photo: Photo, choice: Choice | None) -> None:
+        self._mark([photo], choice, teaches=True)
+        self._graph.update_chances()
+
+    def _open_in_gallery(self, photos: list[Photo]) -> None:
+        self._mode.set(GALLERY)
+        self._show_mode(GALLERY)
+        self._gallery.show_only(photos)
 
     def _mark(self, photos: list[Photo], choice: Choice | None, teaches: bool) -> None:
         try:
-            for photo in photos:
-                self._session.mark(photo, choice, teaches)
+            self._session.mark_all(photos, choice, teaches)
         except OSError as e:
-            messagebox.showerror("Error", f"Could not save every choice:\n{e}", parent=self)
+            messagebox.showerror("Error", f"Could not save the choice:\n{e}", parent=self)
         self._learn_needed.set()
         self._refresh()
 

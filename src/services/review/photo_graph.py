@@ -9,8 +9,7 @@ from ...models.review import Photo, PictureType
 LINKS_PER_PHOTO = 4
 CHUNK = 256
 ROUNDS = 200
-CELLS = 128
-PUSH, MIDDLE, PULL = 2.0, 0.3, 0.3
+PUSH, MIDDLE, PULL = 2.0, 0.3, 0.8
 
 
 @dataclass(frozen=True)
@@ -78,9 +77,9 @@ def link_similar(scaled: np.ndarray) -> np.ndarray:
     return np.unique(np.sort(np.concatenate(pairs), axis=1), axis=0)
 
 
-def _push_kernel() -> np.ndarray:
+def _push_kernel(cells: int) -> np.ndarray:
     """How a node in one cell pushes a node in another: away, and weaker with the distance."""
-    step = np.fft.fftfreq(2 * CELLS, 1 / (2 * CELLS))
+    step = np.fft.fftfreq(2 * cells, 1 / (2 * cells))
     right, down = np.meshgrid(step, step, indexing="ij")
     return np.fft.rfft2(np.stack([right, down]) / (right ** 2 + down ** 2 + 1))
 
@@ -94,9 +93,10 @@ def place(spots: np.ndarray, links: np.ndarray,
     The pushes are worked out once for each cell of a grid, not for each pair of nodes, so
     the time grows with the number of nodes and not with its square.
     """
-    kernel = _push_kernel()
     random = np.random.default_rng(0)
     count = len(spots)
+    cells = 128 if count < 5000 else 256  # finer for many, to tell neighbors apart
+    kernel = _push_kernel(cells)
     # Nodes on one spot would never part.
     spots = np.clip(spots + random.normal(0, 0.02, spots.shape), 0, 1)
     first, second = links.T
@@ -105,11 +105,11 @@ def place(spots: np.ndarray, links: np.ndarray,
     # A node with many links would otherwise be thrown about.
     degree = np.maximum(np.bincount(ends, np.tile(pull, 2), count), 1e-9)
     for step in range(ROUNDS):
-        cell = np.minimum((spots * CELLS).astype(int), CELLS - 1).T
-        crowd = np.zeros((2 * CELLS, 2 * CELLS))
+        cell = np.minimum((spots * cells).astype(int), cells - 1).T
+        crowd = np.zeros((2 * cells, 2 * cells))
         np.add.at(crowd, tuple(cell), 1)
         push = np.fft.irfft2(np.fft.rfft2(crowd) * kernel)[:, cell[0], cell[1]].T
-        move = PUSH / count * push + MIDDLE * (0.5 - spots)
+        move = PUSH * 128 / cells / count * push + MIDDLE * (0.5 - spots)
         gap = (spots[second] - spots[first]) * pull[:, None]
         for axis in range(2):
             along = np.concatenate([gap[:, axis], -gap[:, axis]])
@@ -119,7 +119,7 @@ def place(spots: np.ndarray, links: np.ndarray,
         length = np.maximum(np.linalg.norm(move, axis=1, keepdims=True), 1e-9)
         spots = np.clip(spots + move * np.minimum(1, longest / length), 0, 1)
     # Nodes in one cell do not push each other, so some lie exactly on top of another.
-    spots += random.uniform(-1, 1, spots.shape) / CELLS
+    spots += random.uniform(-1, 1, spots.shape) / cells
     low, high = spots.min(axis=0), spots.max(axis=0)
     return (spots - low) / np.maximum(high - low, 1e-9)
 

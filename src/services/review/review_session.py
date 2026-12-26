@@ -130,28 +130,34 @@ class ReviewSession:
             self._advance()
 
     def mark(self, photo: Photo, choice: Choice | None, teaches: bool = True) -> None:
-        """Save a choice for any photo, as the gallery does. None takes the choice back.
+        self.mark_all([photo], choice, teaches)
+
+    def mark_all(self, photos: list[Photo], choice: Choice | None, teaches: bool = True) -> None:
+        """Save one choice for any photos, as the gallery does. None takes the choices back.
 
         teaches: False when the choice says nothing about other photos like this one, as for
         a good photo that is rejected because there is a better shot of the same thing.
         """
         with self._lock:
-            if photo.key not in self._photos or self._choices.get(photo.key) is choice:
+            photos = [photo for photo in photos if photo.key in self._photos
+                      and self._choices.get(photo.key) is not choice]
+            if not photos:
                 return
-            self._store.set_choice(photo, choice, teaches)
+            self._store.set_choices(photos, choice, teaches)
             at_new_photo = self._position == len(self._history)
-            if choice is None:
-                del self._choices[photo.key]
-                index = self._history.index(photo.key)
-                del self._history[index]
-                if index < self._position:
-                    self._position -= 1
-            else:
-                if photo.key not in self._choices:
-                    self._history.append(photo.key)
-                    if at_new_photo:
-                        self._position += 1
-                self._choices[photo.key] = choice
+            for photo in photos:
+                if choice is None:
+                    del self._choices[photo.key]
+                    index = self._history.index(photo.key)
+                    del self._history[index]
+                    if index < self._position:
+                        self._position -= 1
+                else:
+                    if photo.key not in self._choices:
+                        self._history.append(photo.key)
+                        if at_new_photo:
+                            self._position += 1
+                    self._choices[photo.key] = choice
             waiting = self._current and self._current.key not in self._choices
             if not (at_new_photo and waiting):
                 self._advance()

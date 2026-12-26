@@ -68,7 +68,7 @@ rejects a photo, a right-click keeps it, Ctrl and a right-click skip it, and the
 middle-click shows the photo larger, until the next click anywhere. Ctrl and the
 mouse wheel, or the slider, change the size of the photos.
 **Sort again** updates the order. **Select several** lets you select photos with a click, or a
-range with Shift-click, and then reject or keep them all at once.
+range with Shift-click, or all of them with **Select all**, and then reject or keep them all at once.
 
 **Similar shots**, also in the filter, puts copies, bursts and retakes of the same thing together,
 with the sharpest first. The button above each group keeps that one and rejects the others that
@@ -77,12 +77,18 @@ app that you dislike photos like it.
 
 **Graph** shows the same photos as linked dots, from green (likely kept) to red (likely rejected).
 Photos with similar metadata are linked and lie together. Hold the pointer over a dot to see which
-photo it is; click to enlarge it, drag to move, and use the mouse wheel to zoom.
+photo it is. Drag with the right button to move, and use the mouse wheel to zoom.
+
+To choose, click a dot: the photo opens with buttons to reject, skip or keep it, and the arrow keys
+work too. For many photos at once, drag a box around dots or circles with the left button, or click
+a circle, and then click **Open in Gallery**. The gallery then shows only those photos, until you
+click **Show all photos** there.
 
 - **Photos** has one dot per photo. Links between photos you will likely keep are thicker, and a
   photo is larger the more of them it has. Links to likely rejects make it smaller. A white ring
   means that you chose, and gray that the chance is not known. Of a folder with more than 30,000
-  photos, it shows 30,000 picked at random.
+  photos, it shows 30,000 picked at random. With many photos the graph is larger than the window;
+  **Show all** fits it in.
 - **Groups** has one circle per picture type and top folder, with its number of photos and average
   chance. Click a circle to see only its photos.
 
