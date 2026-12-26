@@ -1,3 +1,4 @@
+import copy
 import json
 import logging
 import sys
@@ -9,6 +10,8 @@ logger = logging.getLogger(__name__)
 
 DEFAULTS = {
     "input_dir": "",
+    "source_mode": "single",
+    "source_list": [],
     "output_dir": "",
     "date_format": "%Y/%m/%d",
     "selected_extensions": ["jpg", "png", "webp", "mov", "avi", "mp4"],
@@ -48,4 +51,4 @@ class ConfigService:
             raise ConfigError(f"Failed to save config: {e}") from e
 
     def get_defaults(self) -> dict:
-        return dict(DEFAULTS)
+        return copy.deepcopy(DEFAULTS)

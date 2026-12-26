@@ -13,6 +13,7 @@ from .theme import (BG, BG_SURFACE, BG_INPUT, FG, FG_DIM, FG_HEADING,
                     ACCENT, ACCENT_HOVER, SUCCESS, BORDER)
 from .format_help_window import show_format_help
 from .widgets.directory_entry import DirectoryEntry
+from .widgets.source_selector import MULTIPLE, SourceSelector
 from .widgets.checkbutton_group import CheckbuttonGroup
 from .file_counter import FileCounter
 from .processing_controller import ProcessingController
@@ -20,6 +21,11 @@ from .processing_controller import ProcessingController
 logger = logging.getLogger(__name__)
 
 FORMAT_HINT = "e.g. %Y/%m/%d \u2192 2024/01/15"
+
+WINDOW_WIDTH = 850
+BASE_HEIGHT = 510
+SOURCE_LIST_HEIGHT = 80  # extra room the source list needs over a single entry
+PREVIEW_HEIGHT = 225
 
 ctk.set_appearance_mode("dark")
 
@@ -37,8 +43,6 @@ class AppWindow(ctk.CTk):
         self._registry = registry
 
         self.title("Photo Sorter")
-        w, h = 850, 475
-        self.minsize(w, h)
         self.protocol("WM_DELETE_WINDOW", self._on_closing)
 
         # Window icon — support both normal and PyInstaller-bundled paths
@@ -57,6 +61,7 @@ class AppWindow(ctk.CTk):
         self._start_autosave()
 
         # Center on screen
+        w, h = WINDOW_WIDTH, self.fit_height()
         self.update_idletasks()
         sw = self.winfo_screenwidth()
         sh = self.winfo_screenheight()
@@ -76,8 +81,9 @@ class AppWindow(ctk.CTk):
         dir_inner.pack(fill=tk.X, pady=(4, 0))
         dir_inner.grid_columnconfigure(0, weight=1)
 
-        self._input_dir = DirectoryEntry(dir_inner, "Source:", on_change=self._on_input_changed)
-        self._input_dir.grid(row=0, column=0, sticky=tk.EW, padx=12, pady=(10, 4))
+        self._sources = SourceSelector(dir_inner, on_change=self._on_input_changed,
+                                       on_mode_change=self.fit_height)
+        self._sources.grid(row=0, column=0, sticky=tk.EW, padx=12, pady=(10, 4))
 
         self._output_dir = DirectoryEntry(dir_inner, "Output:")
         self._output_dir.grid(row=1, column=0, sticky=tk.EW, padx=12, pady=(4, 10))
@@ -273,7 +279,7 @@ class AppWindow(ctk.CTk):
             window=self,
             processing_service=self._processing_service,
             log_service=self._log_service,
-            get_input_dir=self._input_dir.get,
+            get_input_dirs=self._sources.get_active,
             get_output_dir=self._output_dir.get,
             get_extensions=self._file_types.get_selected,
             get_format=self._format_var.get,
@@ -297,10 +303,20 @@ class AppWindow(ctk.CTk):
             window=self,
             file_count_var=self._file_count_var,
             status_var=self._status_var,
-            get_input_dir=self._input_dir.get,
+            get_input_dirs=self._sources.get_active,
             get_extensions=self._file_types.get_selected,
             is_processing=lambda: self._processor.is_processing,
         )
+
+    def fit_height(self) -> int:
+        """Set the smallest window height that shows every visible section."""
+        height = BASE_HEIGHT
+        if self._sources.mode == MULTIPLE:
+            height += SOURCE_LIST_HEIGHT
+        if self._tree_frame.winfo_manager():
+            height += PREVIEW_HEIGHT
+        self.minsize(WINDOW_WIDTH, height)
+        return height
 
     def _on_input_changed(self) -> None:
         self._counter.schedule()
@@ -316,7 +332,11 @@ class AppWindow(ctk.CTk):
 
     def _load_config(self) -> None:
         config = self._config_service.load()
-        self._input_dir.set(config.get("input_dir", ""))
+        self._sources.load(
+            mode=config.get("source_mode", "single"),
+            single_folder=config.get("input_dir", ""),
+            folders=config.get("source_list", []),
+        )
         self._output_dir.set(config.get("output_dir", ""))
         self._format_var.set(config.get("date_format", "%Y/%m/%d"))
         self._file_types.set_selected(config.get("selected_extensions", []))
@@ -324,7 +344,9 @@ class AppWindow(ctk.CTk):
 
     def _get_current_config(self) -> dict:
         return {
-            "input_dir": self._input_dir.get(),
+            "input_dir": self._sources.single_folder,
+            "source_mode": self._sources.mode,
+            "source_list": self._sources.folders,
             "output_dir": self._output_dir.get(),
             "date_format": self._format_var.get(),
             "selected_extensions": self._file_types.get_selected(),

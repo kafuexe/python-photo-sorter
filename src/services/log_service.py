@@ -47,7 +47,8 @@ class LogService:
         self._writeln(f"Date: {now.strftime('%Y-%m-%d %H:%M:%S')}")
         self._writeln("")
         self._writeln("=== Settings ===")
-        self._writeln(f"  Source:      {config.input_dir}")
+        for folder in config.input_dirs:
+            self._writeln(f"  Source:      {folder}")
         self._writeln(f"  Output:      {config.output_dir}")
         self._writeln(f"  Date format: {config.date_format}")
         self._writeln(f"  Action:      {config.action}")

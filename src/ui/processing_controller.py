@@ -22,7 +22,7 @@ class ProcessingController:
     def __init__(self, window: tk.Misc,
                  processing_service: ProcessingService,
                  log_service: LogService,
-                 get_input_dir, get_output_dir, get_extensions,
+                 get_input_dirs, get_output_dir, get_extensions,
                  get_format, get_unknown,
                  btn_move: ctk.CTkButton, btn_copy: ctk.CTkButton,
                  btn_dry_run: ctk.CTkButton,
@@ -35,7 +35,7 @@ class ProcessingController:
         self._window = window
         self._processing_service = processing_service
         self._log_service = log_service
-        self._get_input_dir = get_input_dir
+        self._get_input_dirs = get_input_dirs
         self._get_output_dir = get_output_dir
         self._get_extensions = get_extensions
         self._get_format = get_format
@@ -104,7 +104,7 @@ class ProcessingController:
             self._tree_view.delete(item)
         self._tree_summary_label.configure(text="")
         self._tree_frame.grid()
-        self._window.minsize(850, 700)
+        self._window.fit_height()
 
         logger.info("Starting dry run")
 
@@ -164,14 +164,15 @@ class ProcessingController:
         ).start()
 
     def _validate(self) -> bool:
-        input_dir = self._get_input_dir()
+        input_dirs = self._get_input_dirs()
         output_dir = self._get_output_dir()
 
-        if not input_dir or not output_dir:
+        if not input_dirs or not output_dir:
             messagebox.showerror("Error", "Select input and output directories.")
             return False
-        if not Path(input_dir).is_dir():
-            messagebox.showerror("Error", "Input directory does not exist.")
+        missing = [d for d in input_dirs if not Path(d).is_dir()]
+        if missing:
+            messagebox.showerror("Error", "Input directory does not exist:\n" + "\n".join(missing))
             return False
         if not self._get_extensions():
             messagebox.showerror("Error", "Select at least one file type.")
@@ -179,8 +180,10 @@ class ProcessingController:
         return True
 
     def _build_config(self, action: str) -> ProcessingConfig:
+        input_dirs = self._get_input_dirs()
         return ProcessingConfig(
-            input_dir=Path(self._get_input_dir()),
+            input_dir=input_dirs[0],
+            input_dirs=input_dirs,
             output_dir=Path(self._get_output_dir()),
             date_format=self._get_format(),
             action=action,

@@ -12,6 +12,7 @@ from ..steps.file_finder import BaseFileFinder
 from ..steps.metadata_extractor import BaseMetadataExtractor
 from ..steps.destination_resolver import BaseDestinationResolver
 from ..steps.file_executor import BaseFileExecutor
+from ..utils.paths import distinct_folders
 from ..utils.timing import timed, TimingStats
 
 logger = logging.getLogger(__name__)
@@ -59,7 +60,8 @@ class ProcessingService:
 
         def run_pipeline():
             file_paths, stats.find = timed(
-                lambda: self._finder.find(config.input_dir, config.selected_extensions)
+                lambda: [path for folder in distinct_folders(config.input_dirs)
+                         for path in self._finder.find(folder, config.selected_extensions)]
             )
 
             if on_total:
