@@ -14,7 +14,7 @@ from .theme import (ACCENT, BG_INPUT, BG_SURFACE, BORDER, ERROR, FG, FG_DIM, SUC
 
 # shortcut: a larger folder shows this many of its photos, picked at random; raise it once
 # drawing no longer goes through Pillow one node at a time.
-MOST_PHOTOS = 10_000
+MOST_PHOTOS = 30_000
 PHOTOS, GROUPS = "Photos", "Groups"
 SMOOTH = 2  # draw this much larger and shrink, for smooth edges
 MARGIN = 40
@@ -218,9 +218,10 @@ class GraphView(ctk.CTkFrame):
         else:
             nodes, chances = graph.nodes, self._chances
             spots = nodes.spots
-            radii = photo_sizes(chances, nodes.links) * np.clip(
-                np.sqrt(area / len(chances)) * 0.17, 1.5, 9)
-            thick = 0.5 + 3.5 * link_quality(chances, nodes.links) ** 2
+            dot = np.clip(np.sqrt(area / len(chances)) * 0.17, 1.5, 9)
+            radii = photo_sizes(chances, nodes.links) * dot
+            # Thinner in a crowd, where links would otherwise cover everything.
+            thick = (0.5 + 3.5 * link_quality(chances, nodes.links) ** 2) * min(dot / 4, 1)
             chosen = self._chosen
             shown = np.arange(len(chances))
             if self._only is not None:

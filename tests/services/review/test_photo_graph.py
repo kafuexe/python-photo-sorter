@@ -16,7 +16,7 @@ def test_only_similar_photos_are_linked():
 
 
 def test_linked_photos_are_placed_together():
-    spots = place(60, link_similar(two_kinds(60)))
+    spots = place(np.random.default_rng(1).random((60, 2)), link_similar(two_kinds(60)))
     first, second = spots[:30], spots[30:]
     inside = np.linalg.norm(first - first.mean(axis=0), axis=1).mean()
     assert np.linalg.norm(first.mean(axis=0) - second.mean(axis=0)) > 1.5 * inside

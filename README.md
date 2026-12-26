@@ -81,8 +81,8 @@ photo it is; click to enlarge it, drag to move, and use the mouse wheel to zoom.
 
 - **Photos** has one dot per photo. Links between photos you will likely keep are thicker, and a
   photo is larger the more of them it has. Links to likely rejects make it smaller. A white ring
-  means that you chose, and gray that the chance is not known. Of a folder with more than 10,000
-  photos, it shows 10,000 picked at random.
+  means that you chose, and gray that the chance is not known. Of a folder with more than 30,000
+  photos, it shows 30,000 picked at random.
 - **Groups** has one circle per picture type and top folder, with its number of photos and average
   chance. Click a circle to see only its photos.
 

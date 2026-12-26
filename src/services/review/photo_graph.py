@@ -7,7 +7,7 @@ import numpy as np
 from ...models.review import Photo, PictureType
 
 LINKS_PER_PHOTO = 4
-CHUNK = 1024
+CHUNK = 256
 ROUNDS = 200
 CELLS = 128
 PUSH, MIDDLE, PULL = 2.0, 0.3, 0.3
@@ -32,7 +32,8 @@ class PhotoGraph:
 
 def build_graph(photos: list[Photo], types: list[PictureType],
                 metadata: np.ndarray) -> PhotoGraph:
-    links = link_similar(metadata)
+    scaled = _one_scale(metadata)
+    links = link_similar(scaled)
     names = [(kind, photo.key.rpartition("/")[0].split("/")[0])
              for photo, kind in zip(photos, types)]
     groups = list(dict.fromkeys(names))
@@ -41,17 +42,31 @@ def build_graph(photos: list[Photo], types: list[PictureType],
     between = np.sort(group_of[links], axis=1)
     between, counts = np.unique(between[between[:, 0] != between[:, 1]], axis=0,
                                 return_counts=True)
-    return PhotoGraph(photos, Nodes(place(len(photos), links), links), groups, group_of,
-                      Nodes(place(len(groups), between, counts), between), counts)
+    return PhotoGraph(photos, Nodes(place(_overview(scaled), links), links), groups, group_of,
+                      Nodes(place(np.random.default_rng(0).random((len(groups), 2)), between, counts),
+                            between), counts)
 
 
-def link_similar(metadata: np.ndarray) -> np.ndarray:
+def _one_scale(metadata: np.ndarray) -> np.ndarray:
+    spread = metadata.std(axis=0)
+    return np.clip((metadata - metadata.mean(axis=0)) / np.where(spread > 1e-6, spread, 1), -3, 3)
+
+
+def _overview(scaled: np.ndarray) -> np.ndarray:
+    """A first position for each row: the two directions in which the rows differ most.
+
+    From random positions, thousands of photos would not find their way to similar ones.
+    """
+    _, directions = np.linalg.eigh(np.atleast_2d(scaled.T @ scaled))
+    spots = scaled @ directions[:, -2:]
+    return 0.5 + spots / (2 * np.abs(spots).max() + 1e-9)
+
+
+def link_similar(scaled: np.ndarray) -> np.ndarray:
     """Pairs of places in the list: each photo with the few that have the closest metadata."""
-    count = min(LINKS_PER_PHOTO, len(metadata) - 1)
+    count = min(LINKS_PER_PHOTO, len(scaled) - 1)
     if count < 1:
         return np.empty((0, 2), dtype=int)
-    spread = metadata.std(axis=0)
-    scaled = np.clip((metadata - metadata.mean(axis=0)) / np.where(spread > 1e-6, spread, 1), -3, 3)
     length = (scaled ** 2).sum(axis=1)
     pairs = []
     for start in range(0, len(scaled), CHUNK):
@@ -70,8 +85,9 @@ def _push_kernel() -> np.ndarray:
     return np.fft.rfft2(np.stack([right, down]) / (right ** 2 + down ** 2 + 1))
 
 
-def place(count: int, links: np.ndarray, strength: np.ndarray | float = 1.0) -> np.ndarray:
-    """A position between 0 and 1 for each node, across and down.
+def place(spots: np.ndarray, links: np.ndarray,
+          strength: np.ndarray | float = 1.0) -> np.ndarray:
+    """A position between 0 and 1 for each node, across and down, from a first guess.
 
     Links pull together, all nodes push each other away, and a weak pull to the middle
     keeps separate parts from drifting off. The same input always gives the same picture.
@@ -80,7 +96,9 @@ def place(count: int, links: np.ndarray, strength: np.ndarray | float = 1.0) -> 
     """
     kernel = _push_kernel()
     random = np.random.default_rng(0)
-    spots = random.random((count, 2))
+    count = len(spots)
+    # Nodes on one spot would never part.
+    spots = np.clip(spots + random.normal(0, 0.02, spots.shape), 0, 1)
     first, second = links.T
     ends = np.concatenate([first, second])
     pull = np.broadcast_to(strength, len(links))
