@@ -110,6 +110,14 @@ class SourceSelector(ctk.CTkFrame):
         self._render_folders()
         self._notify()
 
+    def move_up(self, folder: str) -> None:
+        """Move a folder one place up. Higher folders keep their photos' names."""
+        index = self._folders.index(folder)
+        if index > 0:
+            self._folders[index - 1:index + 1] = [folder, self._folders[index - 1]]
+            self._render_folders()
+            self._notify()
+
     # ── Internal ───────────────────────────────────────────────
 
     def _notify(self) -> None:
@@ -145,7 +153,13 @@ class SourceSelector(ctk.CTkFrame):
         for row, folder in enumerate(self._folders):
             ctk.CTkLabel(self._list_frame, text=folder, text_color=FG, anchor=tk.W,
                          font=ctk.CTkFont(size=13)).grid(row=row, column=0, sticky=tk.EW, padx=4)
-            ctk.CTkButton(self._list_frame, text="Remove", width=64, height=22,
-                          command=lambda f=folder: self.remove_folder(f),
-                          fg_color=BG_SURFACE, hover_color=BORDER, text_color=FG_DIM,
-                          font=ctk.CTkFont(size=12)).grid(row=row, column=1, padx=4, pady=2)
+            if row > 0:
+                self._row_button("Move up", self.move_up, folder).grid(row=row, column=1, pady=2)
+            self._row_button("Remove", self.remove_folder, folder).grid(row=row, column=2,
+                                                                        padx=4, pady=2)
+
+    def _row_button(self, text: str, action, folder: str) -> ctk.CTkButton:
+        return ctk.CTkButton(self._list_frame, text=text, width=64, height=22,
+                             command=lambda: action(folder),
+                             fg_color=BG_SURFACE, hover_color=BORDER, text_color=FG_DIM,
+                             font=ctk.CTkFont(size=12))

@@ -13,6 +13,7 @@ from src.services.processing_service import ProcessingService
 from src.steps import DestinationResolver, FileExecutor, FileFinder, MetadataExtractor
 from src.ui import processing_controller
 from src.ui.app_window import AppWindow
+from src.ui.name_conflict_window import NameConflictWindow, name_problem
 
 
 @pytest.fixture
@@ -134,3 +135,80 @@ def test_missing_source_is_named_and_blocks_the_run(open_app, tmp_path, monkeypa
     assert not app._processor.is_processing
     assert str(tmp_path / "unplugged") in errors[0]
     wait_for(app, lambda: "1 source folder not found" in app._file_count_var.get())
+
+
+def test_move_up_changes_the_order(open_app):
+    sources = open_app()._sources
+    for folder in ("/a", "/b", "/c"):
+        sources.add_folder(folder)
+    sources.move_up("/c")
+    sources.move_up("/a")
+    assert sources.folders == ["/a", "/c", "/b"]
+
+
+@pytest.mark.parametrize("label, value", [("Add (2)", "number"), ("Ask me", "ask"), ("Skip", "skip")])
+def test_same_name_choice_survives_a_restart(open_app, label, value):
+    app = open_app()
+    assert app._get_same_name() == "number"
+    app._same_name.set(label)
+    app._on_closing()
+    assert open_app()._get_same_name() == value
+
+
+def sort_clashing_photos(app, tmp_path, monkeypatch, answer):
+    """Move three different photos with one name; answer(window) handles each question."""
+    monkeypatch.setattr(processing_controller.messagebox, "askyesno", lambda *a, **k: True)
+    monkeypatch.setattr(processing_controller.messagebox, "showinfo", lambda *a: None)
+    app._processor._log_service._log_dir = tmp_path / "logs"
+    app._file_types.set_selected(["jpg"])
+    app._output_dir.set(str(tmp_path / "out"))
+    app._format_var.set("%Y")
+    app._same_name.set("Ask me")
+    app._sources.set_mode("multiple")
+    for folder in ("a", "b", "c"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "IMG-20240615-WA0001.jpg").write_text(folder)
+        app._sources.add_folder(str(tmp_path / folder))
+
+    def answer_open_question():
+        for child in app.winfo_children():
+            if isinstance(child, NameConflictWindow) and child.grab_current() is child:
+                answer(child)
+        return not app._processor.is_processing
+
+    app._processor.start("move")
+    wait_for(app, answer_open_question)
+    return {p.name: p.read_text() for p in (tmp_path / "out").rglob("*.jpg")}
+
+
+def test_ask_rename_rejects_a_taken_name_then_accepts_a_free_one(open_app, tmp_path, monkeypatch):
+    problems = []
+
+    def answer(window):
+        window.rename()  # still the taken name
+        problems.append(window._problem.cget("text"))
+        window._new_name.set(f"beach {len(problems)}")
+        window.rename()
+
+    photos = sort_clashing_photos(open_app(), tmp_path, monkeypatch, answer)
+    assert photos == {"IMG-20240615-WA0001.jpg": "a", "beach 1.jpg": "b", "beach 2.jpg": "c"}
+    assert all("taken" in problem for problem in problems)
+
+
+def test_ask_add_number_to_the_rest_asks_once(open_app, tmp_path, monkeypatch):
+    asked = []
+
+    def answer(window):
+        asked.append(window)
+        window.add_number(number_the_rest=True)
+
+    photos = sort_clashing_photos(open_app(), tmp_path, monkeypatch, answer)
+    assert photos == {"IMG-20240615-WA0001.jpg": "a", "IMG-20240615-WA0001 (2).jpg": "b",
+                      "IMG-20240615-WA0001 (3).jpg": "c"}
+    assert len(asked) == 1
+
+
+@pytest.mark.parametrize("name, ok", [("", False), ("a/b", False), ("what?", False), ("end.", False),
+                                      ("beach day", True)])
+def test_name_problem(tmp_path, name, ok):
+    assert (name_problem(name, tmp_path / "photo.jpg") is None) == ok

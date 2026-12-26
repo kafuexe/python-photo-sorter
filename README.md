@@ -8,6 +8,7 @@ A desktop app that organizes photos and videos into date-based folders using EXI
 - Multiple metadata backends (Pillow EXIF, ExifRead, PyExifTool)
 - Supports many formats: JPEG, PNG, WebP, HEIC, TIFF, MP4, MOV, AVI, MKV, WMV, FLV
 - Sort from a single source folder, or from a saved list of source folders
+- When different photos share a name and date, add (2), (3)... to the one from the lower source, ask, or skip it
 - Move or copy files
 - Handles files without date data (moves to `.unknown` folder or skips)
 - Customizable date format (e.g. `%Y/%m/%d` creates `2024/01/15/`)

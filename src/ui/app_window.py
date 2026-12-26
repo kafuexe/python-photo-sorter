@@ -5,6 +5,7 @@ from tkinter import ttk
 import customtkinter as ctk
 from pathlib import Path
 
+from ..models.same_name import ASK, NUMBER, SKIP
 from ..services.config_service import ConfigService
 from ..services.log_service import LogService
 from ..services.processing_service import ProcessingService
@@ -23,9 +24,11 @@ logger = logging.getLogger(__name__)
 FORMAT_HINT = "e.g. %Y/%m/%d \u2192 2024/01/15"
 
 WINDOW_WIDTH = 850
-BASE_HEIGHT = 510
+BASE_HEIGHT = 550
 SOURCE_LIST_HEIGHT = 80  # extra room the source list needs over a single entry
 PREVIEW_HEIGHT = 225
+
+SAME_NAME_LABELS = {NUMBER: "Add (2)", ASK: "Ask me", SKIP: "Skip"}
 
 ctk.set_appearance_mode("dark")
 
@@ -147,7 +150,17 @@ class AppWindow(ctk.CTk):
         ctk.CTkCheckBox(opts_inner, text="Move unknown dates to separate folder",
                         variable=self._unknown_var,
                         fg_color=ACCENT, hover_color=ACCENT,
-                        text_color=FG).pack(anchor=tk.W, padx=12, pady=10)
+                        text_color=FG).pack(anchor=tk.W, padx=12, pady=(10, 6))
+
+        same_name_row = ctk.CTkFrame(opts_inner, fg_color="transparent")
+        same_name_row.pack(fill=tk.X, padx=12, pady=(0, 10))
+        ctk.CTkLabel(same_name_row, text="Same name, different photo:",
+                     text_color=FG).pack(side=tk.LEFT, padx=(0, 8))
+        self._same_name = ctk.CTkSegmentedButton(
+            same_name_row, values=list(SAME_NAME_LABELS.values()),
+            fg_color=BG_INPUT, unselected_color=BG_INPUT, unselected_hover_color=BORDER,
+            selected_color=ACCENT, selected_hover_color=ACCENT_HOVER, text_color=FG)
+        self._same_name.pack(side=tk.LEFT)
 
         # File types (right column)
         types_section = self._section(settings_frame, "File Types")
@@ -284,6 +297,7 @@ class AppWindow(ctk.CTk):
             get_extensions=self._file_types.get_selected,
             get_format=self._format_var.get,
             get_unknown=self._unknown_var.get,
+            get_same_name=self._get_same_name,
             btn_move=self._btn_move,
             btn_copy=self._btn_copy,
             btn_dry_run=self._btn_dry_run,
@@ -318,6 +332,10 @@ class AppWindow(ctk.CTk):
         self.minsize(WINDOW_WIDTH, height)
         return height
 
+    def _get_same_name(self) -> str:
+        label = self._same_name.get()
+        return next(value for value, text in SAME_NAME_LABELS.items() if text == label)
+
     def _on_input_changed(self) -> None:
         self._counter.schedule()
 
@@ -341,6 +359,8 @@ class AppWindow(ctk.CTk):
         self._format_var.set(config.get("date_format", "%Y/%m/%d"))
         self._file_types.set_selected(config.get("selected_extensions", []))
         self._unknown_var.set(config.get("handle_unknown", True))
+        same_name = config.get("same_name")
+        self._same_name.set(SAME_NAME_LABELS.get(same_name, SAME_NAME_LABELS[NUMBER]))
 
     def _get_current_config(self) -> dict:
         return {
@@ -351,6 +371,7 @@ class AppWindow(ctk.CTk):
             "date_format": self._format_var.get(),
             "selected_extensions": self._file_types.get_selected(),
             "handle_unknown": self._unknown_var.get(),
+            "same_name": self._get_same_name(),
         }
 
     def _save_config(self) -> None:

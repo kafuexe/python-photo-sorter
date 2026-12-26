@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from ..errors.exceptions import ConfigError
+from ..models.same_name import NUMBER
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,7 @@ DEFAULTS = {
     "selected_extensions": ["jpg", "png", "webp", "mov", "avi", "mp4"],
     "handle_unknown": True,
     "unknown_folder_name": ".unknown",
+    "same_name": NUMBER,
 }
 
 

@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from .same_name import SKIP
+
 
 @dataclass
 class ProcessingConfig:
@@ -13,6 +15,7 @@ class ProcessingConfig:
     unknown_folder_name: str = ".unknown"
     dry_run: bool = False
     input_dirs: list[Path] = None  # every source folder; defaults to just input_dir
+    same_name: str = SKIP  # see same_name.py
 
     def __post_init__(self):
         if self.selected_extensions is None:
@@ -30,6 +33,7 @@ class ProcessingConfig:
             "selected_extensions": self.selected_extensions,
             "handle_unknown": self.handle_unknown,
             "unknown_folder_name": self.unknown_folder_name,
+            "same_name": self.same_name,
         }
 
     @classmethod
@@ -43,4 +47,5 @@ class ProcessingConfig:
             handle_unknown=data.get("handle_unknown", True),
             unknown_folder_name=data.get("unknown_folder_name", ".unknown"),
             input_dirs=data.get("input_dirs"),
+            same_name=data.get("same_name", SKIP),
         )

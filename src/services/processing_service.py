@@ -4,15 +4,17 @@ import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from itertools import islice
+from pathlib import Path
 from typing import Callable, Iterator
 
 from ..models.file_result import FileResult, FileStatus
 from ..models.processing_config import ProcessingConfig
+from ..models.same_name import ASK, SKIP, NameConflict
 from ..steps.file_finder import BaseFileFinder
 from ..steps.metadata_extractor import BaseMetadataExtractor
 from ..steps.destination_resolver import BaseDestinationResolver
 from ..steps.file_executor import BaseFileExecutor
-from ..utils.paths import distinct_folders
+from ..utils.file_names import numbered_names, same_content
 from ..utils.timing import timed, TimingStats
 
 logger = logging.getLogger(__name__)
@@ -52,16 +54,20 @@ class ProcessingService:
         on_progress: Callable[[FileResult], None] | None = None,
         on_total: Callable[[int], None] | None = None,
         cancel_event: threading.Event | None = None,
+        on_conflict: Callable[[NameConflict], Path | None] | None = None,
     ) -> tuple[list[FileResult], TimingStats]:
+        """on_conflict is called when config.same_name is ASK. It returns where the
+        photo should go, or None to leave it. A dry run never asks: it shows the
+        numbered name instead.
+        """
 
         stats = TimingStats()
         results: list[FileResult] = []
-        claimed_dests: set[str] = set()
+        claimed_dests: dict[str, Path] = {}  # dry run: destination -> its photo
 
         def run_pipeline():
             file_paths, stats.find = timed(
-                lambda: [path for folder in distinct_folders(config.input_dirs)
-                         for path in self._finder.find(folder, config.selected_extensions)]
+                lambda: self._find(config.input_dirs, config.selected_extensions)
             )
 
             if on_total:
@@ -76,7 +82,8 @@ class ProcessingService:
                     if cancel_event and cancel_event.is_set():
                         break
 
-                    result = self._process_file(file_path, read, config, stats, claimed_dests)
+                    result = self._process_file(file_path, read, config, stats, claimed_dests,
+                                                on_conflict)
                     results.append(result)
 
                     if on_progress:
@@ -94,6 +101,28 @@ class ProcessingService:
     # ---------------------
     # Internal
     # ---------------------
+
+    def _find(self, folders: list[Path], extensions: list[str]) -> list[Path]:
+        """Every matching file once, in the order the folders are listed.
+
+        The order decides who keeps a name, so a folder listed above the one that
+        contains it still goes first.
+        """
+        files = []
+        searched: list[Path] = []
+        for folder in folders:
+            root = folder.resolve()
+            if any(root.is_relative_to(earlier) for earlier in searched):
+                continue
+            nested = [earlier for earlier in searched if earlier.is_relative_to(root)]
+            for path in self._finder.find(folder, extensions):
+                if nested:
+                    location = root / path.relative_to(folder)
+                    if any(location.is_relative_to(earlier) for earlier in nested):
+                        continue
+                files.append(path)
+            searched.append(root)
+        return files
 
     def _reads(self, file_paths, pool) -> Iterator[tuple]:
         """Yield (path, read) in order; read() returns (metadata, seconds spent reading).
@@ -126,7 +155,8 @@ class ProcessingService:
         read,
         config: ProcessingConfig,
         stats: TimingStats,
-        claimed_dests: set[str],
+        claimed_dests: dict[str, Path],
+        on_conflict,
     ) -> FileResult:
 
         result = FileResult(source=file_path)
@@ -141,7 +171,8 @@ class ProcessingService:
             )
 
             (status, final_dest), t_execute = timed(
-                lambda: self._execute(file_path, destination, metadata, config, claimed_dests)
+                lambda: self._execute(file_path, destination, metadata, config, claimed_dests,
+                                      on_conflict)
             )
 
             result.metadata = metadata
@@ -160,16 +191,19 @@ class ProcessingService:
 
         return result
 
-    def _execute(self, file_path, destination, metadata, config, claimed_dests):
+    def _execute(self, file_path, destination, metadata, config, claimed_dests, on_conflict):
+        if destination is not None and config.same_name != SKIP:
+            destination = self._settle_name(file_path, destination, config, claimed_dests,
+                                            on_conflict)
         if destination is None:
             return FileStatus.skipped, None
 
         if config.dry_run:
-            key = str(destination)
+            key = os.path.normcase(destination)
             if destination.exists() or key in claimed_dests:
                 return FileStatus.skipped, None
 
-            claimed_dests.add(key)
+            claimed_dests[key] = file_path
             status = FileStatus.unknown if (not metadata.get("date") and config.handle_unknown) else FileStatus.success
             return status, destination
 
@@ -180,3 +214,16 @@ class ProcessingService:
             return FileStatus.unknown, destination
 
         return FileStatus.success, destination
+
+    def _settle_name(self, file_path, destination, config, claimed_dests, on_conflict) -> Path | None:
+        """Pick a free destination, or None when the same photo is already there."""
+        for candidate in numbered_names(destination):
+            holder = candidate if candidate.exists() else claimed_dests.get(os.path.normcase(candidate))
+            if holder is None:
+                break
+            if same_content(file_path, holder):
+                return None
+
+        if candidate == destination or config.same_name != ASK or config.dry_run or not on_conflict:
+            return candidate
+        return on_conflict(NameConflict(file_path, destination, candidate))

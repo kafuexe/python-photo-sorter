@@ -54,6 +54,7 @@ class LogService:
         self._writeln(f"  Action:      {config.action}")
         self._writeln(f"  Extensions:  {', '.join(sorted(config.selected_extensions))}")
         self._writeln(f"  Handle unknown: {config.handle_unknown}")
+        self._writeln(f"  Same name:   {config.same_name}")
         self._writeln("")
         self._writeln("=== Files ===")
         self._file.flush()

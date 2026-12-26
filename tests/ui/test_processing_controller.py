@@ -50,6 +50,7 @@ def controller(window):
         get_extensions=lambda: ["jpg"],
         get_format=lambda: "%Y",
         get_unknown=lambda: True,
+        get_same_name=lambda: "skip",
         **{name: MagicMock() for name in WIDGETS},
     )
 
