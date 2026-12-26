@@ -113,9 +113,9 @@ class ReviewWindow(ctk.CTkToplevel):
             command=lambda: self._choose(Choice.reject))
         self._reject_button.pack(side=tk.LEFT)
         self._skip_button = self._plain_button(
-            choices, "\u2193  Skip", lambda: self._choose(Choice.skip), height=44)
+            choices, "\u2191  Skip", lambda: self._choose(Choice.skip), height=44)
         self._skip_button.pack(side=tk.LEFT, padx=(12, 6))
-        self._back_button = self._plain_button(choices, "\u2191  Go back", self._back, height=44)
+        self._back_button = self._plain_button(choices, "\u2193  Go back", self._back, height=44)
         self._back_button.pack(side=tk.LEFT, padx=(6, 12))
         self._keep_button = ctk.CTkButton(
             choices, text="Keep  \u2192", width=170, height=44, font=big,
@@ -154,8 +154,8 @@ class ReviewWindow(ctk.CTkToplevel):
     def _bind_keys(self) -> None:
         self.bind("<Left>", lambda _: self._choose(Choice.reject))
         self.bind("<Right>", lambda _: self._choose(Choice.keep))
-        self.bind("<Down>", lambda _: self._choose(Choice.skip))
-        self.bind("<Up>", lambda _: self._back())
+        self.bind("<Up>", lambda _: self._choose(Choice.skip))
+        self.bind("<Down>", lambda _: self._back())
         self.bind("<BackSpace>", lambda _: self._back())
         self._canvas.bind("<Configure>", lambda _: self._draw())
 

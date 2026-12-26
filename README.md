@@ -49,8 +49,8 @@ python -m src
 |-----|--------|
 | ← | Reject |
 | → | Keep |
-| ↓ | Skip: neither kept nor rejected, and nothing is learned from it |
-| ↑ or Backspace | Go back, to change an earlier choice |
+| ↑ | Skip: neither kept nor rejected, and nothing is learned from it |
+| ↓ or Backspace | Go back, to change an earlier choice |
 
 After you keep or reject 10 photos, at least 2 of each, the app compares the other photos with
 your choices, by how they look and by their metadata, and shows likely rejects first. The top of

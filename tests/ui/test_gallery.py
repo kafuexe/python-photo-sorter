@@ -130,3 +130,17 @@ def test_leaving_select_mode_drops_the_selection(window):
     assert window._session.summary().reviewed == 0
     click(gallery, 0, 1)
     assert window._session.summary().rejected == 1
+
+
+def test_arrow_keys_reject_keep_skip_and_go_back(window):
+    session = window._session
+    window.focus_force()
+    window.update()
+    chosen = []
+    for key, choice in (("Left", Choice.reject), ("Right", Choice.keep), ("Up", Choice.skip)):
+        wait_for(window, window._picture_ready)
+        chosen.append(session.current)
+        window.event_generate(f"<{key}>")
+        assert session.choice_of(chosen[-1]) is choice
+    window.event_generate("<Down>")
+    assert session.current == chosen[-1]
