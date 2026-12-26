@@ -323,3 +323,16 @@ def test_taking_back_the_choice_of_a_photo_reached_by_going_back(library):
     session.back()
     session.mark(first, None)
     assert session.current == second
+
+
+def test_chosen_lists_photos_by_choice_newest_first(library):
+    session = open_session(library)
+    first = session.current
+    session.choose(Choice.reject)
+    second = session.current
+    session.choose(Choice.keep)
+    third = session.current
+    session.choose(Choice.reject)
+    assert session.chosen(Choice.reject) == [third, first]
+    assert session.chosen(Choice.keep) == [second]
+    assert session.chosen(Choice.skip) == []

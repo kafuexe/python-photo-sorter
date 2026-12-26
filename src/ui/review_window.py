@@ -214,8 +214,8 @@ class ReviewWindow(ctk.CTkToplevel):
             return
         if self._in_gallery():
             if self._gallery is None:
-                self._gallery = GalleryView(self, self._session.ranked, self._session.choice_of,
-                                            self._session.type_of, self._mark)
+                self._gallery = GalleryView(self, self._session.ranked, self._session.chosen,
+                                            self._session.choice_of, self._session.type_of, self._mark)
             # Covers everything between the header and the footer.
             self._gallery.grid(row=2, column=0, rowspan=4, sticky=tk.NSEW, padx=20)
             self._gallery.lift()

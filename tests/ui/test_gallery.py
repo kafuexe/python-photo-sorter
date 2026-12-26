@@ -12,6 +12,8 @@ import customtkinter as ctk
 from src.models.review import Choice
 from src.steps import FileFinder
 from src.ui import review_window
+from src.ui.gallery_view import CONTROL
+from src.ui.large_preview import LargePreview
 from src.ui.review_window import GALLERY, ONE_BY_ONE, ReviewWindow
 
 
@@ -66,7 +68,7 @@ def test_clicks_reject_keep_and_take_back(window):
     gallery = open_gallery(window)
     first, second = gallery._photos[0][0], gallery._photos[1][0]
     click(gallery, 0, 1)
-    click(gallery, 1, 3)
+    click(gallery, 1, 1, state=CONTROL)
     assert window._session.choice_of(first) is Choice.reject
     assert window._session.choice_of(second) is Choice.keep
     click(gallery, 0, 1)
@@ -144,3 +146,52 @@ def test_arrow_keys_reject_keep_skip_and_go_back(window):
         assert session.choice_of(chosen[-1]) is choice
     window.event_generate("<Down>")
     assert session.current == chosen[-1]
+
+
+def open_preview(window):
+    return next((w for w in window.winfo_children() if isinstance(w, LargePreview)), None)
+
+
+@pytest.mark.parametrize("selecting", [False, True])
+@pytest.mark.parametrize("button", [1, 3])
+def test_right_click_enlarges_until_the_next_click(window, selecting, button):
+    gallery = open_gallery(window)
+    if selecting:
+        gallery.toggle_selecting()
+    click(gallery, 1, 3)
+    preview = open_preview(window)
+    wait_for(window, lambda: preview._loading.done() and preview.winfo_width() > 100)
+    assert preview.winfo_width() == window.winfo_width()
+    # What is under the pointer where the photos are is the preview, not the gallery.
+    x, y = window.winfo_rootx() + 200, window.winfo_rooty() + 300
+    assert window.winfo_containing(x, y) is preview
+
+    preview.event_generate(f"<Button-{button}>", x=200, y=300)
+    window.update()
+    assert open_preview(window) is None
+    assert window._session.summary().reviewed == 0
+    assert not gallery._selected
+
+
+def test_filter_shows_rejected_and_kept_photos(window):
+    gallery = open_gallery(window)
+    first, second = gallery._photos[0][0], gallery._photos[1][0]
+    click(gallery, 0, 1)
+    click(gallery, 1, 1, state=CONTROL)
+
+    def show(name):
+        gallery._filter.set(name)
+        gallery.reload()
+        return [photo for photo, _ in gallery._photos]
+
+    assert show("Rejected") == [first]
+    assert show("Kept") == [second]
+    assert show("Skipped") == []
+    unchosen = show("Not chosen yet")
+    assert len(unchosen) == 38 and first not in unchosen
+
+    # A rejected photo can be turned into a kept one where it is shown.
+    show("Rejected")
+    click(gallery, 0, 1, state=CONTROL)
+    assert window._session.choice_of(first) is Choice.keep
+    assert show("Rejected") == []

@@ -1,4 +1,4 @@
-"""A scrolling gallery of photos, likeliest reject first."""
+"""A scrolling gallery of photos: likeliest rejects first, or those with one choice."""
 
 import tkinter as tk
 from collections import OrderedDict
@@ -10,6 +10,7 @@ from PIL import ImageTk
 
 from ..models.review import Choice, Photo
 from ..utils.image_loader import open_picture
+from .large_preview import LargePreview
 from .theme import ACCENT, ACCENT_HOVER, BG_INPUT, BG_SURFACE, BORDER, ERROR, FG, FG_DIM, SUCCESS
 
 THUMB = 170
@@ -19,7 +20,12 @@ TILE_WIDTH = THUMB + GAP
 TILE_HEIGHT = THUMB + CAPTION + GAP
 KEEP_LOADED = 400
 LOADING_MS = 60
-SHIFT = 0x1  # in the state of a Tk event
+SHIFT, CONTROL = 0x1, 0x4  # in the state of a Tk event
+LARGE_SIDE = 1600
+NAME_LENGTH = 24
+
+FILTERS = {"Not chosen yet": None, "Rejected": Choice.reject, "Kept": Choice.keep,
+           "Skipped": Choice.skip}
 
 OUTLINES = {Choice.reject: ERROR, Choice.keep: SUCCESS, Choice.skip: FG_DIM}
 BADGES = {Choice.reject: "REJECTED", Choice.keep: "KEPT", Choice.skip: "SKIPPED"}
@@ -32,11 +38,14 @@ class GalleryView(ctk.CTkFrame):
     under the pointer while choosing.
     """
 
-    def __init__(self, parent, get_photos, choice_of, type_of, on_mark):
-        """get_photos() gives (photo, chance) pairs; on_mark(photos, choice) saves one choice
+    def __init__(self, parent, get_ranked, get_chosen, choice_of, type_of,
+                 on_mark):
+        """get_ranked() gives (photo, chance) pairs of photos without a choice, and
+        get_chosen(choice) the photos that have it. on_mark(photos, choice) saves one choice
         for all of them."""
         super().__init__(parent, fg_color="transparent")
-        self._get_photos = get_photos
+        self._get_ranked = get_ranked
+        self._get_chosen = get_chosen
         self._choice_of = choice_of
         self._type_of = type_of
         self._on_mark = on_mark
@@ -44,6 +53,7 @@ class GalleryView(ctk.CTkFrame):
         self._pool = ThreadPoolExecutor(2, thread_name_prefix="gallery")
         self._thumbs: OrderedDict[Photo, Future] = OrderedDict()
         self._images: dict[Photo, ImageTk.PhotoImage] = {}
+        self._large: Future | None = None  # the photo last opened in a large preview
         self._timer: str | None = None
         self._selecting = False
         self._selected: set[Photo] = set()
@@ -51,10 +61,16 @@ class GalleryView(ctk.CTkFrame):
         self.enabled = True
 
         self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(1, weight=1)
+        self.grid_rowconfigure(2, weight=1)
+
+        self._filter = ctk.CTkSegmentedButton(self, values=list(FILTERS),
+                                              command=lambda _: self.reload(),
+                                              selected_color=ACCENT, text_color=FG)
+        self._filter.set(next(iter(FILTERS)))
+        self._filter.grid(row=0, column=0, columnspan=2, sticky=tk.W, pady=(0, 6))
 
         top = ctk.CTkFrame(self, fg_color="transparent")
-        top.grid(row=0, column=0, columnspan=2, sticky=tk.EW, pady=(0, 6))
+        top.grid(row=1, column=0, columnspan=2, sticky=tk.EW, pady=(0, 6))
         plain = {"fg_color": BG_INPUT, "hover_color": BORDER, "text_color": FG,
                  "border_width": 1, "border_color": BORDER}
         self._sort_button = ctk.CTkButton(top, text="Sort again", width=100,
@@ -74,21 +90,25 @@ class GalleryView(ctk.CTkFrame):
 
         self._canvas = tk.Canvas(self, bg=BG_SURFACE, highlightthickness=0,
                                  yscrollincrement=TILE_HEIGHT // 3)
-        self._canvas.grid(row=1, column=0, sticky=tk.NSEW)
+        self._canvas.grid(row=2, column=0, sticky=tk.NSEW)
         self._scrollbar = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self._scroll)
-        self._scrollbar.grid(row=1, column=1, sticky=tk.NS)
+        self._scrollbar.grid(row=2, column=1, sticky=tk.NS)
         self._canvas.configure(yscrollcommand=self._scrollbar.set)
 
         self._canvas.bind("<Configure>", lambda _: self.draw())
-        self._canvas.bind("<Button-1>", lambda e: self._click(e, Choice.reject))
-        self._canvas.bind("<Button-3>", lambda e: self._click(e, Choice.keep))
+        self._canvas.bind("<Button-1>", self._click)
+        self._canvas.bind("<Button-3>", self._enlarge)
         self._canvas.bind("<MouseWheel>", lambda e: self._wheel(-1 if e.delta > 0 else 1))
         self._canvas.bind("<Button-4>", lambda _: self._wheel(-1))  # Linux
         self._canvas.bind("<Button-5>", lambda _: self._wheel(1))
 
     def reload(self) -> None:
-        """Sort by the newest chances. Photos with a choice leave the gallery."""
-        self._photos = self._get_photos()
+        """Show the photos that fit the filter now, sorted by the newest chances."""
+        choice = FILTERS[self._filter.get()]
+        if choice is None:
+            self._photos = self._get_ranked()
+        else:
+            self._photos = [(photo, None) for photo in self._get_chosen(choice)]
         self._selected.clear()
         self._range_start = 0
         self._show_toolbar()
@@ -101,16 +121,19 @@ class GalleryView(ctk.CTkFrame):
         self._reject_button.configure(text=f"Reject {count:,}", state=state)
         self._keep_button.configure(text=f"Keep {count:,}", state=state)
         if self._selecting:
-            self._note.configure(text="Click photos to select them. Shift-click selects a range.")
+            self._note.configure(text="Click selects, Shift-click a range. Right-click enlarges.")
             return
-        if not self._photos:
+        showing = self._filter.get()
+        if FILTERS[showing]:
+            note = "Newest first." if self._photos else f"No photos are {showing.lower()}."
+        elif not self._photos:
             note = "Every photo has a choice."
         elif self._photos[0][1] is None:
-            note = "Not sorted yet: keep or reject a few photos first."
+            note = "Not sorted yet."
         else:
-            note = "Likeliest rejects first."
-        self._note.configure(text=f"{note}  Left-click rejects, right-click keeps, "
-                                  "the same click again takes it back.")
+            note = "Likeliest first."
+        self._note.configure(text=f"{note}  Click: reject.  Ctrl-click: keep.  Again: undo.  "
+                                  "Right-click: enlarge.")
 
     # ── Selecting several ──────────────────────────────────────
 
@@ -152,6 +175,9 @@ class GalleryView(ctk.CTkFrame):
         """Close every photo file, so that Windows lets the photos be moved or deleted."""
         loading = list(self._thumbs.values())
         self._thumbs.clear()
+        if self._large:
+            loading.append(self._large)
+            self._large = None
         for thumb in loading:
             thumb.cancel()
         wait([thumb for thumb in loading if not thumb.cancelled()])
@@ -251,8 +277,13 @@ class GalleryView(ctk.CTkFrame):
                                font=("", 11, "bold"))
 
         kind = self._type_of(photo)
-        score = "Not compared yet" if chance is None else f"{chance:.0%} likely reject"
-        canvas.create_text(x, y + THUMB + 5, text=score, fill=FG, anchor=tk.NW, font=("", 10))
+        if FILTERS[self._filter.get()]:
+            title = photo.path.name
+            if len(title) > NAME_LENGTH:
+                title = title[:NAME_LENGTH - 1] + "\u2026"
+        else:
+            title = "Not compared yet" if chance is None else f"{chance:.0%} likely reject"
+        canvas.create_text(x, y + THUMB + 5, text=title, fill=FG, anchor=tk.NW, font=("", 10))
         canvas.create_text(x, y + THUMB + 21, text=kind.value if kind else "", fill=FG_DIM,
                            anchor=tk.NW, font=("", 9))
         return loading
@@ -267,17 +298,34 @@ class GalleryView(ctk.CTkFrame):
         self._canvas.yview_scroll(steps, "units")
         self.draw()
 
-    def _click(self, event, choice: Choice) -> None:
-        if not self.enabled:
-            return
+    def _place_at(self, event) -> int | None:
+        """The place in the list of the photo under the pointer."""
         x, y = event.x, self._canvas.canvasy(event.y)
         for place in self._visible():
             left, top = self._corner(place)
             if left <= x < left + THUMB and top <= y < top + THUMB + CAPTION:
-                if self._selecting:
-                    self._select(place, to_here=bool(event.state & SHIFT))
-                else:
-                    photo = self._photos[place][0]
-                    self._on_mark([photo], None if self._choice_of(photo) is choice else choice)
-                self.draw()
-                return
+                return place
+        return None
+
+    def _click(self, event) -> None:
+        place = self._place_at(event)
+        if place is None or not self.enabled:
+            return
+        if self._selecting:
+            self._select(place, to_here=bool(event.state & SHIFT))
+        else:
+            photo = self._photos[place][0]
+            choice = Choice.keep if event.state & CONTROL else Choice.reject
+            self._on_mark([photo], None if self._choice_of(photo) is choice else choice)
+        self.draw()
+
+    def _enlarge(self, event) -> None:
+        place = self._place_at(event)
+        if place is None or not self.enabled:
+            return
+        photo = self._photos[place][0]
+        self._large = self._pool.submit(lambda: open_picture(photo.path, LARGE_SIDE)[0])
+        thumb = self._thumbs.get(photo)
+        ready = thumb is not None and thumb.done() and thumb.exception() is None
+        LargePreview(self.winfo_toplevel(), self._large, thumb.result() if ready else None,
+                     photo.key)

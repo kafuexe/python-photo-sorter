@@ -152,6 +152,12 @@ class ReviewSession:
                       if key not in self._choices]
         return sorted(photos, key=lambda item: -1.0 if item[1] is None else item[1], reverse=True)
 
+    def chosen(self, choice: Choice) -> list[Photo]:
+        """Photos with this choice, the newest first."""
+        with self._lock:
+            return [self._photos[key] for key in reversed(self._history)
+                    if self._choices[key] is choice]
+
     def type_of(self, photo: Photo) -> PictureType | None:
         """What kind of picture it looks like, or None if it was not read yet."""
         row = self._rows.get(photo.key)
