@@ -4,6 +4,7 @@ import sys
 
 from .services.config_service import ConfigService
 from .handlers.registry import HandlerRegistry
+from .handlers.jp2_handler import Jp2Handler
 from .handlers.pillow_exif_handler import PillowExifHandler
 from .handlers.exifread_handler import ExifReadHandler
 from .handlers.whatsapp_handler import WhatsAppHandler
@@ -43,6 +44,7 @@ def main():
     registry.register(ScreenshotHandler())
     registry.register(DatestampHandler())
     registry.register(PyMediaInfoHandler())
+    registry.register(Jp2Handler())
 
     # 3. Pipeline steps
     file_finder = FileFinder()
