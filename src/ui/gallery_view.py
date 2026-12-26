@@ -20,7 +20,7 @@ TILE_WIDTH = THUMB + GAP
 TILE_HEIGHT = THUMB + CAPTION + GAP
 KEEP_LOADED = 400
 LOADING_MS = 60
-SHIFT, CONTROL = 0x1, 0x4  # in the state of a Tk event
+SHIFT = 0x1  # in the state of a Tk event
 LARGE_SIDE = 1600
 NAME_LENGTH = 24
 
@@ -96,8 +96,9 @@ class GalleryView(ctk.CTkFrame):
         self._canvas.configure(yscrollcommand=self._scrollbar.set)
 
         self._canvas.bind("<Configure>", lambda _: self.draw())
-        self._canvas.bind("<Button-1>", self._click)
-        self._canvas.bind("<Button-3>", self._enlarge)
+        self._canvas.bind("<Button-1>", lambda e: self._click(e, Choice.reject))
+        self._canvas.bind("<Button-2>", self._enlarge)
+        self._canvas.bind("<Button-3>", lambda e: self._click(e, Choice.keep))
         self._canvas.bind("<MouseWheel>", lambda e: self._wheel(-1 if e.delta > 0 else 1))
         self._canvas.bind("<Button-4>", lambda _: self._wheel(-1))  # Linux
         self._canvas.bind("<Button-5>", lambda _: self._wheel(1))
@@ -121,7 +122,7 @@ class GalleryView(ctk.CTkFrame):
         self._reject_button.configure(text=f"Reject {count:,}", state=state)
         self._keep_button.configure(text=f"Keep {count:,}", state=state)
         if self._selecting:
-            self._note.configure(text="Click selects, Shift-click a range. Right-click enlarges.")
+            self._note.configure(text="Click selects, Shift-click a range. Middle-click enlarges.")
             return
         showing = self._filter.get()
         if FILTERS[showing]:
@@ -132,8 +133,8 @@ class GalleryView(ctk.CTkFrame):
             note = "Not sorted yet."
         else:
             note = "Likeliest first."
-        self._note.configure(text=f"{note}  Click: reject.  Ctrl-click: keep.  Again: undo.  "
-                                  "Right-click: enlarge.")
+        self._note.configure(text=f"{note}  Left-click: reject.  Right-click: keep.  "
+                                  "Again: undo.  Middle: enlarge.")
 
     # ── Selecting several ──────────────────────────────────────
 
@@ -307,7 +308,7 @@ class GalleryView(ctk.CTkFrame):
                 return place
         return None
 
-    def _click(self, event) -> None:
+    def _click(self, event, choice: Choice) -> None:
         place = self._place_at(event)
         if place is None or not self.enabled:
             return
@@ -315,7 +316,6 @@ class GalleryView(ctk.CTkFrame):
             self._select(place, to_here=bool(event.state & SHIFT))
         else:
             photo = self._photos[place][0]
-            choice = Choice.keep if event.state & CONTROL else Choice.reject
             self._on_mark([photo], None if self._choice_of(photo) is choice else choice)
         self.draw()
 

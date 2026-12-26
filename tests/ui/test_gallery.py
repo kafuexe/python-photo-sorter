@@ -12,7 +12,6 @@ import customtkinter as ctk
 from src.models.review import Choice
 from src.steps import FileFinder
 from src.ui import review_window
-from src.ui.gallery_view import CONTROL
 from src.ui.large_preview import LargePreview
 from src.ui.review_window import GALLERY, ONE_BY_ONE, ReviewWindow
 
@@ -68,7 +67,7 @@ def test_clicks_reject_keep_and_take_back(window):
     gallery = open_gallery(window)
     first, second = gallery._photos[0][0], gallery._photos[1][0]
     click(gallery, 0, 1)
-    click(gallery, 1, 1, state=CONTROL)
+    click(gallery, 1, 3)
     assert window._session.choice_of(first) is Choice.reject
     assert window._session.choice_of(second) is Choice.keep
     click(gallery, 0, 1)
@@ -153,12 +152,12 @@ def open_preview(window):
 
 
 @pytest.mark.parametrize("selecting", [False, True])
-@pytest.mark.parametrize("button", [1, 3])
-def test_right_click_enlarges_until_the_next_click(window, selecting, button):
+@pytest.mark.parametrize("button", [1, 2, 3])
+def test_middle_click_enlarges_until_the_next_click(window, selecting, button):
     gallery = open_gallery(window)
     if selecting:
         gallery.toggle_selecting()
-    click(gallery, 1, 3)
+    click(gallery, 1, 2)
     preview = open_preview(window)
     wait_for(window, lambda: preview._loading.done() and preview.winfo_width() > 100)
     assert preview.winfo_width() == window.winfo_width()
@@ -177,7 +176,7 @@ def test_filter_shows_rejected_and_kept_photos(window):
     gallery = open_gallery(window)
     first, second = gallery._photos[0][0], gallery._photos[1][0]
     click(gallery, 0, 1)
-    click(gallery, 1, 1, state=CONTROL)
+    click(gallery, 1, 3)
 
     def show(name):
         gallery._filter.set(name)
@@ -192,6 +191,6 @@ def test_filter_shows_rejected_and_kept_photos(window):
 
     # A rejected photo can be turned into a kept one where it is shown.
     show("Rejected")
-    click(gallery, 0, 1, state=CONTROL)
+    click(gallery, 0, 3)
     assert window._session.choice_of(first) is Choice.keep
     assert show("Rejected") == []
