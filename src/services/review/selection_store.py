@@ -64,6 +64,10 @@ class SelectionStore:
             return None
         return Choice(entry["choice"])
 
+    def teaches(self, key: str) -> bool:
+        """Whether the choice says something about photos like this one."""
+        return self._entries.get(key, {}).get("teaches", True)
+
     def removed_choices(self) -> dict[str, Choice]:
         """Choices for photos that were since moved or deleted; they still teach."""
         return {key: Choice(entry["choice"]) for key, entry in self._entries.items()
@@ -73,14 +77,19 @@ class SelectionStore:
         """Where rejected photos were moved, for those still inside the reviewed folder."""
         return set(self._moved_to)
 
-    def set_choice(self, photo: Photo, choice: Choice | None) -> None:
+    def set_choice(self, photo: Photo, choice: Choice | None, teaches: bool = True) -> None:
         """Save a choice, or take back the earlier one when choice is None."""
-        self._write({"path": photo.key, "choice": choice.value if choice else CLEARED,
-                     "size": photo.size, "mtime": photo.mtime})
+        entry = {"path": photo.key, "choice": choice.value if choice else CLEARED,
+                 "size": photo.size, "mtime": photo.mtime}
+        if not teaches:
+            entry["teaches"] = False
+        self._write(entry)
 
     def set_removed(self, photo: Photo, how: str, moved_to: str | None = None) -> None:
         entry = {"path": photo.key, "choice": Choice.reject.value,
                  "size": photo.size, "mtime": photo.mtime, "removed": how}
+        if not self.teaches(photo.key):
+            entry["teaches"] = False
         if moved_to:
             entry["moved_to"] = moved_to
         self._write(entry)

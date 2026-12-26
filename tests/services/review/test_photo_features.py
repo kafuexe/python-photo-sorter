@@ -2,10 +2,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from src.models.review import Photo, PictureType
-from src.services.review.photo_features import FEATURE_COUNT, describe, picture_type
+from src.services.review.photo_features import (BLUR, FEATURE_COUNT, HUES, TAKEN, describe,
+                                                picture_type)
 from src.utils.image_loader import PICTURE_EXTENSIONS, open_picture
 
 SAMPLES = Path(__file__).parents[2] / "fixtures" / "samples"
@@ -89,3 +90,40 @@ def test_picture_type(tmp_path, name, image, camera, expected):
     path = tmp_path / name
     image.save(path, exif=exif)
     assert picture_type(describe(Photo(name, path, path.stat().st_size, 0))) is expected
+
+
+def described(tmp_path, image, name="a.png", **options):
+    path = tmp_path / name
+    image.save(path, **options)
+    return describe(Photo(path.name, path, path.stat().st_size, 0))
+
+
+def lamp():
+    """A mostly dark photo with something bright in one corner."""
+    image = Image.new("RGB", (600, 400))
+    image.paste(page().resize((300, 200)), (300, 200))
+    return image
+
+
+def test_dark_and_blurry_is_told_apart_from_a_sharp_night_photo(tmp_path):
+    blurred = lamp().filter(ImageFilter.GaussianBlur(12))
+    assert picture_type(described(tmp_path, blurred)) is PictureType.pocket
+    assert picture_type(described(tmp_path, lamp())) is not PictureType.pocket
+
+
+def test_blur_numbers_rise_with_blur(tmp_path):
+    numbers = [described(tmp_path, page().filter(ImageFilter.GaussianBlur(radius)))[BLUR]
+               for radius in (0, 0.7, 1.5)]
+    assert (np.diff(numbers, axis=0) > 0).all()
+
+
+def test_hues_are_where_similar_shots_looks_for_them(tmp_path):
+    hues = described(tmp_path, Image.new("RGB", (50, 50), (200, 0, 0)))[HUES]
+    assert np.count_nonzero(hues) == 1 and hues.sum() == pytest.approx(200 / 255)
+
+
+def test_time_taken(tmp_path):
+    exif = Image.Exif()
+    exif.get_ifd(0x8769)[0x9003] = "2024:06:15 10:00:07"
+    assert described(tmp_path, page(), "a.jpg", exif=exif)[TAKEN].tolist() == [739052, 36007]
+    assert described(tmp_path, page())[TAKEN].tolist() == [0, 0]

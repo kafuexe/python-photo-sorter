@@ -13,20 +13,26 @@ from typing import Callable
 
 import numpy as np
 
-from ...models.review import Choice, Photo, PictureType, ReviewSummary
+from ...models.review import (Accuracy, Choice, Photo, PictureType, ReviewSummary,
+                              SimilarShots)
 from ...steps.file_finder import BaseFileFinder
 from ...utils.image_loader import PICTURE_EXTENSIONS
 from ..processing_service import default_read_workers
 from .feature_cache import FeatureCache
-from .photo_features import describe, picture_type
-from .reject_model import reject_chances
+from .photo_features import COMPARED_COUNT, METADATA, describe, picture_type
+from .reject_model import chances_unseen, reject_chances
 from .selection_store import REVIEW_DIR, SelectionStore
+from .similar_shots import group_similar, sharpest
 
 logger = logging.getLogger(__name__)
 
 # Guesses start once this many photos are kept or rejected, with some of each kind.
 MIN_CHOICES = 10
 MIN_OF_EACH = 2
+# How often guesses are right is shown from this many on; before, it would jump around.
+MIN_TO_MEASURE = 20
+MIN_OF_EACH_TO_MEASURE = 5
+PARTS = 5
 
 LIKELY = 0.5
 # One photo in every four, at a random moment, is one that is unlikely to be rejected.
@@ -78,6 +84,10 @@ class ReviewSession:
             or (key in self._photos and FeatureCache.matches(row, self._photos[key]))
         }
         self._chances: dict[str, float] = {}
+        self._accuracy: Accuracy | None = None
+        self._measured: dict[str, bool] = {}  # the choices that the accuracy is about
+        self._similar: list[list[str]] = []
+        self._compared = 0  # how many photos were read when similar ones were last looked for
         self._current: Photo | None = None
         self._upcoming: Photo | None = None
         self._random = random.Random()
@@ -119,12 +129,16 @@ class ReviewSession:
             self._position += 1
             self._advance()
 
-    def mark(self, photo: Photo, choice: Choice | None) -> None:
-        """Save a choice for any photo, as the gallery does. None takes the choice back."""
+    def mark(self, photo: Photo, choice: Choice | None, teaches: bool = True) -> None:
+        """Save a choice for any photo, as the gallery does. None takes the choice back.
+
+        teaches: False when the choice says nothing about other photos like this one, as for
+        a good photo that is rejected because there is a better shot of the same thing.
+        """
         with self._lock:
             if photo.key not in self._photos or self._choices.get(photo.key) is choice:
                 return
-            self._store.set_choice(photo, choice)
+            self._store.set_choice(photo, choice, teaches)
             at_new_photo = self._position == len(self._history)
             if choice is None:
                 del self._choices[photo.key]
@@ -162,6 +176,33 @@ class ReviewSession:
         """What kind of picture it looks like, or None if it was not read yet."""
         row = self._rows.get(photo.key)
         return picture_type(row[2]) if row else None
+
+    def metadata(self) -> tuple[list[Photo], np.ndarray]:
+        """The photos read so far, in review order, and a row of metadata numbers for each."""
+        with self._lock:
+            photos = [photo for key, photo in self._photos.items() if key in self._rows]
+            rows = [self._rows[photo.key][2][METADATA] for photo in photos]
+        return photos, np.array(rows).reshape(len(photos), METADATA.stop - METADATA.start)
+
+    def similar_shots(self) -> list[SimilarShots]:
+        """Groups of similar photos with something left to choose, the most to free first."""
+        result = []
+        with self._lock:
+            for keys in self._similar:
+                left = [key for key in keys if key in self._photos
+                        and self._choices.get(key) is not Choice.reject]
+                kept = [key for key in left if self._choices.get(key) is Choice.keep]
+                candidates = kept or left
+                if len(left) < 2:
+                    continue
+                best = candidates[sharpest(np.stack([self._rows[key][2] for key in candidates]))]
+                spare = [self._photos[key] for key in left
+                         if key != best and key not in self._choices]
+                if spare:
+                    others = [self._photos[key] for key in keys
+                              if key != best and key in self._photos]
+                    result.append(SimilarShots([self._photos[best], *others], spare))
+        return sorted(result, key=lambda group: group.spare_bytes, reverse=True)
 
     def back(self) -> None:
         """Return to the photo reviewed before this one. Its choice stays until changed."""
@@ -247,9 +288,9 @@ class ReviewSession:
         """Work out again which photos look like rejects, using every choice so far."""
         with self._lock:
             keys = list(self._rows)
-            rows = [self._rows[key][2] for key in keys]
+            rows = [self._rows[key][2][:COMPARED_COUNT] for key in keys]
             choices = {key: choice for key, choice in {**self._removed, **self._choices}.items()
-                       if choice is not Choice.skip}
+                       if choice is not Choice.skip and self._store.teaches(key)}
         marked = [i for i, key in enumerate(keys) if key in choices]
         rejected = np.array([choices[keys[i]] is Choice.reject for i in marked], dtype=bool)
         kinds = (int(rejected.sum()), int((~rejected).sum()))
@@ -260,6 +301,43 @@ class ReviewSession:
             chances = dict(zip(keys, values.tolist()))
         with self._lock:
             self._chances = chances
+        if rows:
+            self._measure(np.stack(rows), {keys[i]: bool(r) for i, r in zip(marked, rejected)},
+                          np.array(marked, dtype=int), rejected)
+
+    def _measure(self, rows: np.ndarray, choices: dict[str, bool], marked: np.ndarray,
+                 rejected: np.ndarray) -> None:
+        """Check guesses against choices, each made without knowing the choice itself."""
+        if choices == self._measured:
+            return
+        accuracy = None
+        kinds = (int(rejected.sum()), int((~rejected).sum()))
+        if sum(kinds) >= MIN_TO_MEASURE and min(kinds) >= MIN_OF_EACH_TO_MEASURE:
+            part = np.array([zlib.crc32(key.encode("utf-8", "replace")) for key in choices])
+            with self._lock:
+                full_rows = np.stack([self._rows[key][2] for key in choices])
+            for group in group_similar(full_rows):
+                part[group] = part[group[0]]  # a copy of a photo would give its choice away
+            guessed = chances_unseen(rows, marked, rejected, part % PARTS) >= LIKELY
+            accuracy = Accuracy(float((guessed == rejected).mean()),
+                                float(guessed[rejected].mean()))
+        with self._lock:
+            self._accuracy, self._measured = accuracy, choices
+
+    def find_similar(self) -> None:
+        """Look for similar photos among those read so far."""
+        with self._lock:
+            keys = [key for key in self._photos if key in self._rows]
+            finished = len(keys) == len(self._photos)
+            # Every photo is compared with every other, so while photos are still being read
+            # wait for a good number of new ones.
+            if len(keys) == self._compared or (
+                    not finished and len(keys) < max(100, 1.5 * self._compared)):
+                return
+            rows = np.stack([self._rows[key][2] for key in keys])
+        similar = [[keys[i] for i in group] for group in group_similar(rows)]
+        with self._lock:
+            self._similar, self._compared = similar, len(keys)
 
     def summary(self) -> ReviewSummary:
         with self._lock:
@@ -279,7 +357,8 @@ class ReviewSession:
 
             skipped = sum(1 for choice in self._choices.values() if choice is Choice.skip)
             return ReviewSummary(len(self._photos), len(self._choices), scanned, skipped,
-                                 len(rejects), rejected_bytes, estimated, estimated_bytes)
+                                 len(rejects), rejected_bytes, estimated, estimated_bytes,
+                                 self._accuracy)
 
     # ── Rejected photos ────────────────────────────────────────
 

@@ -12,6 +12,7 @@ class Choice(Enum):
 class PictureType(Enum):
     """What kind of picture it is; the value is how the window names it."""
     dark = "Dark or blank"
+    pocket = "Dark and blurry"
     screenshot = "Screenshot"
     document = "Document"
     message = "From a messaging app"
@@ -29,6 +30,24 @@ class Photo:
 
 
 @dataclass(frozen=True)
+class SimilarShots:
+    """Photos that show the same thing."""
+    photos: list[Photo]  # the one to keep first
+    spare: list[Photo]  # the others that have no choice yet
+
+    @property
+    def spare_bytes(self) -> int:
+        return sum(photo.size for photo in self.spare)
+
+
+@dataclass(frozen=True)
+class Accuracy:
+    """How guesses compare with choices they were not made from. Both are shares, 0 to 1."""
+    right: float
+    rejects_found: float
+
+
+@dataclass(frozen=True)
 class ReviewSummary:
     total: int
     reviewed: int
@@ -39,3 +58,4 @@ class ReviewSummary:
     # Marked rejects plus the photos predicted to be rejected; None until there is enough to go on.
     estimated: int | None
     estimated_bytes: int | None
+    accuracy: Accuracy | None = None  # None until there are enough choices to measure it

@@ -1,6 +1,7 @@
-"""A scrolling gallery of photos: likeliest rejects first, or those with one choice."""
+"""A scrolling gallery of photos: likeliest rejects first, those with one choice, or similar shots."""
 
 import tkinter as tk
+from bisect import bisect_right
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from tkinter import ttk
@@ -8,7 +9,8 @@ from tkinter import ttk
 import customtkinter as ctk
 from PIL import Image, ImageTk
 
-from ..models.review import Choice, Photo
+from ..models.review import Choice, Photo, SimilarShots
+from ..utils.format_utils import format_size
 from ..utils.image_loader import open_picture
 from .large_preview import LargePreview
 from .theme import ACCENT, ACCENT_HOVER, BG_INPUT, BG_SURFACE, BORDER, ERROR, FG, FG_DIM, SUCCESS
@@ -17,6 +19,7 @@ MIN_SIZE, START_SIZE, MAX_SIZE = 120, 170, 500  # of a photo in the gallery
 ZOOM_STEP = 1.15
 GAP = 12
 CAPTION = 40
+HEADER = 44  # above each group of similar shots
 # Photos are loaded at one of these sizes, with how many to keep in memory at each.
 KEEP_LOADED = {256: 400, 512: 100}
 LOADING_MS = 60
@@ -26,6 +29,7 @@ LETTER_WIDTH = 7  # about, in the text below a photo
 
 FILTERS = {"Not chosen yet": None, "Rejected": Choice.reject, "Kept": Choice.keep,
            "Skipped": Choice.skip}
+SIMILAR = "Similar shots"
 
 OUTLINES = {Choice.reject: ERROR, Choice.keep: SUCCESS, Choice.skip: FG_DIM}
 BADGES = {Choice.reject: "REJECTED", Choice.keep: "KEPT", Choice.skip: "SKIPPED"}
@@ -38,18 +42,25 @@ class GalleryView(ctk.CTkFrame):
     under the pointer while choosing.
     """
 
-    def __init__(self, parent, get_ranked, get_chosen, choice_of, type_of,
+    def __init__(self, parent, get_ranked, get_chosen, get_similar, choice_of, type_of,
                  on_mark):
         """get_ranked() gives (photo, chance) pairs of photos without a choice, and
-        get_chosen(choice) the photos that have it. on_mark(photos, choice) saves one choice
-        for all of them."""
+        get_chosen(choice) the photos that have it. get_similar() gives SimilarShots.
+        on_mark(photos, choice, teaches) saves one choice for all of them."""
         super().__init__(parent, fg_color="transparent")
         self._get_ranked = get_ranked
         self._get_chosen = get_chosen
+        self._get_similar = get_similar
         self._choice_of = choice_of
         self._type_of = type_of
         self._on_mark = on_mark
         self._photos: list[tuple[Photo, float | None]] = []
+        # With similar shots, each group starts a new row under a header.
+        self._groups: list[SimilarShots] = []
+        self._starts = [0]  # the place of the first photo of each group
+        self._tops = [0]  # where each group starts on the canvas
+        self._buttons: list[tuple[tuple[int, int, int, int], int]] = []  # in the headers in view
+        self._thinned: dict[int, list[tuple[Photo, Choice]]] = {}  # groups done with the button
         self._pool = ThreadPoolExecutor(2, thread_name_prefix="gallery")
         self._size = START_SIZE
         self._thumbs: OrderedDict[tuple[Photo, int], Future] = OrderedDict()
@@ -65,7 +76,7 @@ class GalleryView(ctk.CTkFrame):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(2, weight=1)
 
-        self._filter = ctk.CTkSegmentedButton(self, values=list(FILTERS),
+        self._filter = ctk.CTkSegmentedButton(self, values=[*FILTERS, SIMILAR],
                                               command=lambda _: self.reload(),
                                               selected_color=ACCENT, text_color=FG)
         self._filter.set(next(iter(FILTERS)))
@@ -121,8 +132,15 @@ class GalleryView(ctk.CTkFrame):
 
     def reload(self) -> None:
         """Show the photos that fit the filter now, sorted by the newest chances."""
-        choice = FILTERS[self._filter.get()]
-        if choice is None:
+        self._groups, self._starts = [], [0]
+        self._thinned.clear()
+        choice = FILTERS.get(self._filter.get())
+        if self._shows_similar:
+            self._groups = self._get_similar()
+            self._photos = [(photo, None) for group in self._groups for photo in group.photos]
+            for group in self._groups[:-1]:
+                self._starts.append(self._starts[-1] + len(group.photos))
+        elif choice is None:
             self._photos = self._get_ranked()
         else:
             self._photos = [(photo, None) for photo in self._get_chosen(choice)]
@@ -131,6 +149,15 @@ class GalleryView(ctk.CTkFrame):
         self._show_toolbar()
         self._canvas.yview_moveto(0)
         self.draw()
+
+    @property
+    def _shows_similar(self) -> bool:
+        return self._filter.get() == SIMILAR
+
+    def _mark(self, photos: list[Photo], choice: Choice | None) -> None:
+        # Rejecting one of several similar shots does not mean that such photos are bad.
+        teaches = not (self._shows_similar and choice is Choice.reject)
+        self._on_mark(photos, choice, teaches)
 
     def _show_toolbar(self) -> None:
         count = len(self._selected)
@@ -141,6 +168,14 @@ class GalleryView(ctk.CTkFrame):
             self._note.configure(text="Click selects, Shift-click a range. Middle-click enlarges.")
             return
         showing = self._filter.get()
+        if self._shows_similar:
+            if self._groups:
+                size = format_size(sum(group.spare_bytes for group in self._groups))
+                note = f"{len(self._groups):,} groups, {size} to free."
+            else:
+                note = "No similar shots found so far."
+            self._note.configure(text=f"{note}  Left: reject.  Right: keep.  Middle: enlarge.")
+            return
         if FILTERS[showing]:
             note = "Newest first." if self._photos else f"No photos are {showing.lower()}."
         elif not self._photos:
@@ -174,7 +209,7 @@ class GalleryView(ctk.CTkFrame):
     def mark_selected(self, choice: Choice) -> None:
         if not self.enabled or not self._selected:
             return
-        self._on_mark([photo for photo, _ in self._photos if photo in self._selected], choice)
+        self._mark([photo for photo, _ in self._photos if photo in self._selected], choice)
         self._selected.clear()
         self._show_toolbar()
         self.draw()
@@ -248,22 +283,43 @@ class GalleryView(ctk.CTkFrame):
 
     def _visible(self) -> range:
         """The places in the list that are in view."""
-        columns = self._columns()
         top = self._canvas.canvasy(0)
         bottom = top + self._canvas.winfo_height()
-        first = max(0, int((top - GAP) // self._tile_height)) * columns
-        last = (int((bottom - GAP) // self._tile_height) + 1) * columns
-        return range(min(first, len(self._photos)), min(last, len(self._photos)))
+        return range(self._row_at(top)[0], self._row_at(bottom)[1])
+
+    def _row_at(self, y: float) -> tuple[int, int]:
+        """The first place of the row at this height, and the first place after that row."""
+        group = max(0, bisect_right(self._tops, y) - 1)
+        start, end = self._starts[group], self._end(group)
+        columns = self._columns()
+        row = max(0, int((y - self._tops[group] - self._header) // self._tile_height))
+        first = start + row * columns
+        return min(first, end), min(first + columns, end)
+
+    def _end(self, group: int) -> int:
+        return self._starts[group + 1] if group + 1 < len(self._starts) else len(self._photos)
+
+    @property
+    def _header(self) -> int:
+        return HEADER if self._groups else 0
 
     def _corner(self, place: int) -> tuple[int, int]:
         columns = self._columns()
         left = (self._canvas.winfo_width() - columns * self._tile_width + GAP) // 2
-        return left + place % columns * self._tile_width, GAP + place // columns * self._tile_height
+        group = bisect_right(self._starts, place) - 1
+        row, column = divmod(place - self._starts[group], columns)
+        return (left + column * self._tile_width,
+                self._tops[group] + self._header + row * self._tile_height)
 
     def _set_scroll_region(self) -> int:
         """Make room for every photo. Returns the height."""
-        rows = -(-len(self._photos) // self._columns())
-        height = max(GAP + rows * self._tile_height, self._canvas.winfo_height())
+        columns, top = self._columns(), GAP
+        self._tops = []
+        for group, start in enumerate(self._starts):
+            self._tops.append(top)
+            rows = -(-(self._end(group) - start) // columns)
+            top += self._header + rows * self._tile_height
+        height = max(top, self._canvas.winfo_height())
         self._canvas.configure(scrollregion=(0, 0, self._canvas.winfo_width(), height))
         return height
 
@@ -287,10 +343,64 @@ class GalleryView(ctk.CTkFrame):
         waiting = False
         for place in visible:
             waiting |= self._draw_tile(place)
+        self._draw_headers()
         while len(self._thumbs) > max(KEEP_LOADED[side], len(visible)):
             self._thumbs.popitem(last=False)
         if waiting:
             self._timer = self.after(LOADING_MS, self.draw)
+
+    def _draw_headers(self) -> None:
+        self._buttons.clear()
+        top = self._canvas.canvasy(0)
+        bottom = top + self._canvas.winfo_height()
+        for number, group in enumerate(self._groups):
+            y = self._tops[number]
+            if y + HEADER < top or y > bottom:
+                continue
+            x = self._corner(self._starts[number])[0]
+            spare = self._spare(group)
+            text = f"{len(group.photos)} similar shots"
+            if spare:
+                text += f"  \u00b7  {format_size(sum(p.size for p in spare))} to free"
+            title = self._canvas.create_text(x, y + HEADER // 2 - 4, text=text, fill=FG,
+                                             anchor=tk.W, font=("", 11, "bold"))
+            if number in self._thinned:
+                label = "Undo"
+            elif spare:
+                kept = self._choice_of(group.photos[0]) is Choice.keep
+                label = f"Reject the other {len(spare)}" if kept else (
+                    f"Keep the sharpest, reject {len(spare)}")
+            else:
+                continue
+            left = self._canvas.bbox(title)[2] + 24
+            button = self._canvas.create_text(left, y + HEADER // 2 - 4, text=label, fill=FG,
+                                              anchor=tk.W, font=("", 10))
+            x1, y1, x2, y2 = self._canvas.bbox(button)
+            box = (x1 - 10, y1 - 5, x2 + 10, y2 + 5)
+            self._canvas.tag_lower(self._canvas.create_rectangle(
+                *box, fill=BG_INPUT, outline=BORDER), button)
+            self._buttons.append((box, number))
+
+    def _spare(self, group: SimilarShots) -> list[Photo]:
+        """What the button above a group rejects: only photos without a choice."""
+        if self._choice_of(group.photos[0]) is Choice.reject:
+            return []  # then the others must stay
+        return [photo for photo in group.spare if self._choice_of(photo) is None]
+
+    def _press_button(self, number: int) -> None:
+        group = self._groups[number]
+        if number in self._thinned:
+            for photo, choice in self._thinned.pop(number):
+                if self._choice_of(photo) is choice:  # not changed since
+                    self._mark([photo], None)
+            return
+        spare, best = self._spare(group), group.photos[0]
+        done = [(photo, Choice.reject) for photo in spare]
+        if self._choice_of(best) is None:
+            self._mark([best], Choice.keep)
+            done.append((best, Choice.keep))
+        self._mark(spare, Choice.reject)
+        self._thinned[number] = done
 
     def _draw_tile(self, place: int) -> bool:
         """Draw one photo. Returns whether it is still loading."""
@@ -324,6 +434,11 @@ class GalleryView(ctk.CTkFrame):
             canvas.create_text(x + 42, y + 11, text=BADGES[choice], fill="#ffffff",
                                font=("", 9, "bold"))
 
+        elif self._groups and self._groups[bisect_right(self._starts, place) - 1].photos[0] is photo:
+            canvas.create_rectangle(x, y, x + 84, y + 22, fill=ACCENT, outline="")
+            canvas.create_text(x + 42, y + 11, text="SHARPEST", fill="#ffffff",
+                               font=("", 9, "bold"))
+
         if photo in self._selected:
             canvas.create_rectangle(x + 1, y + 1, x + size - 1, y + size - 1,
                                     outline=ACCENT, width=6)
@@ -333,7 +448,7 @@ class GalleryView(ctk.CTkFrame):
                                font=("", 11, "bold"))
 
         kind = self._type_of(photo)
-        if FILTERS[self._filter.get()]:
+        if self._shows_similar or FILTERS[self._filter.get()]:
             title = photo.path.name
             letters = size // LETTER_WIDTH
             if len(title) > letters:
@@ -384,14 +499,23 @@ class GalleryView(ctk.CTkFrame):
         return None
 
     def _click(self, event, choice: Choice) -> None:
+        if not self.enabled:
+            return
+        x, y = event.x, self._canvas.canvasy(event.y)
+        for (left, top, right, bottom), number in self._buttons:
+            if left <= x <= right and top <= y <= bottom:
+                if choice is Choice.reject:  # the left button
+                    self._press_button(number)
+                    self.draw()
+                return
         place = self._place_at(event)
-        if place is None or not self.enabled:
+        if place is None:
             return
         if self._selecting:
             self._select(place, to_here=bool(event.state & SHIFT))
         else:
             photo = self._photos[place][0]
-            self._on_mark([photo], None if self._choice_of(photo) is choice else choice)
+            self._mark([photo], None if self._choice_of(photo) is choice else choice)
         self.draw()
 
     def _enlarge(self, event) -> None:
