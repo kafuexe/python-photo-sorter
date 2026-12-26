@@ -341,3 +341,20 @@ class TestE2EHandlerPriority:
 
         # Pillow runs first (registered first, same priority), so EXIF date wins
         assert results[0].metadata["date"] == datetime(2024, 6, 15, 14, 30)
+
+
+def test_a_move_leaves_ignored_files_in_the_source(tmp_path):
+    source, output = tmp_path / "in", tmp_path / "out"
+    source.mkdir()
+    for name in ["keep.jpg", "skip_me.jpg"]:
+        (source / name).write_bytes(b"img")
+    service = ProcessingService(
+        file_finder=FileFinder(),
+        metadata_extractor=MetadataExtractor(HandlerRegistry()),
+        destination_resolver=DestinationResolver(),
+        file_executor=FileExecutor(),
+    )
+    results, _ = service.process(ProcessingConfig(
+        source, output, action="move", selected_extensions=["jpg"], ignore_patterns=["^skip"]))
+    assert [r.source.name for r in results] == ["keep.jpg"]
+    assert [p.name for p in source.iterdir()] == ["skip_me.jpg"]

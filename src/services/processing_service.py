@@ -67,7 +67,7 @@ class ProcessingService:
 
         def run_pipeline():
             file_paths, stats.find = timed(
-                lambda: self._find(config.input_dirs, config.selected_extensions)
+                lambda: self._find(config)
             )
 
             if on_total:
@@ -102,7 +102,7 @@ class ProcessingService:
     # Internal
     # ---------------------
 
-    def _find(self, folders: list[Path], extensions: list[str]) -> list[Path]:
+    def _find(self, config: ProcessingConfig) -> list[Path]:
         """Every matching file once, in the order the folders are listed.
 
         The order decides who keeps a name, so a folder listed above the one that
@@ -110,12 +110,13 @@ class ProcessingService:
         """
         files = []
         searched: list[Path] = []
-        for folder in folders:
+        for folder in config.input_dirs:
             root = folder.resolve()
             if any(root.is_relative_to(earlier) for earlier in searched):
                 continue
             nested = [earlier for earlier in searched if earlier.is_relative_to(root)]
-            for path in self._finder.find(folder, extensions):
+            for path in self._finder.find(folder, config.selected_extensions,
+                                          config.ignore_patterns):
                 if nested:
                     location = root / path.relative_to(folder)
                     if any(location.is_relative_to(earlier) for earlier in nested):

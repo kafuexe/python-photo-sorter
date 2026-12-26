@@ -19,6 +19,7 @@ DEFAULTS = {
     "handle_unknown": True,
     "unknown_folder_name": ".unknown",
     "same_name": NUMBER,
+    "ignore_patterns": [],
 }
 
 

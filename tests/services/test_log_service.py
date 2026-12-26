@@ -206,3 +206,9 @@ class TestLogServiceSafety:
         results = [_make_result("skip.jpg", FileStatus.skipped)]
         content = write_log(results=results).read_text(encoding="utf-8")
         assert "->  -" in content
+
+
+def test_log_lists_each_ignore_pattern(write_log):
+    text = write_log(_make_config(ignore_patterns=["^IMG", "thumbs/"])).read_text(encoding="utf-8")
+    assert "Ignored:     ^IMG\n" in text
+    assert "Ignored:     thumbs/\n" in text

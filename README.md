@@ -14,6 +14,7 @@ A desktop app that organizes photos and videos into date-based folders using EXI
 - When different photos share a name and date, add (2), (3)... to the one from the lower source, ask, or skip it
 - Move or copy files
 - Dry run preview; double-click a file in it to open it in your default app
+- Ignore files whose name or folder matches any of a list of regular expressions
 - Handles files without date data (moves to `.unknown` folder or skips)
 - Customizable date format (e.g. `%Y/%m/%d` creates `2024/01/15/`)
 - Auto-saves settings between sessions
@@ -119,6 +120,15 @@ python-photo-sorter/
 ## Configuration
 
 Settings are stored in `config.json` (created automatically on first run). Each move/copy operation writes a log file to the `move-log/` folder with the timestamp, settings, and status of every file processed.
+
+### Ignoring Files
+
+**Ignore Files...** in the options takes a list of regular expressions, one per row. A file that matches any of them is left where it is.
+
+- A pattern is looked for in the file name: `^IMG_` ignores names that start with `IMG_`, in any folder.
+- A pattern with a `/` is looked for in the path below the source folder: `thumbnails/` ignores everything in folders called `thumbnails`.
+- Upper and lower case count as the same.
+- Nothing is sorted while a pattern is invalid.
 
 ### Date Format Codes
 
