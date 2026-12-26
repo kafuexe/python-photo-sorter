@@ -1,0 +1,100 @@
+"""The gallery in the real review window. Skipped where there is no display."""
+import gc
+import time
+
+import numpy as np
+import pytest
+from PIL import Image
+
+tk = pytest.importorskip("tkinter")
+import customtkinter as ctk
+
+from src.models.review import Choice
+from src.steps import FileFinder
+from src.ui import review_window
+from src.ui.review_window import GALLERY, ONE_BY_ONE, ReviewWindow
+
+
+@pytest.fixture
+def window(tmp_path, monkeypatch):
+    try:
+        root = ctk.CTk()
+    except tk.TclError:
+        pytest.skip("no display")
+    rng = np.random.default_rng(0)
+    for i in range(40):
+        pixels = rng.integers(0, 8 if i % 2 else 255, (60, 80, 3), dtype=np.uint8)
+        Image.fromarray(pixels).save(tmp_path / f"{i:02}.jpg")
+    monkeypatch.setattr(review_window.messagebox, "showinfo", lambda *a, **k: None)
+    monkeypatch.setattr(review_window.messagebox, "askyesno", lambda *a, **k: True)
+    window = ReviewWindow(root, tmp_path, FileFinder())
+    try:
+        wait_for(window, lambda: window._session and window._session.summary().scanned == 40)
+        yield window
+    finally:
+        window.close()
+        root.destroy()
+        # Tk objects must be freed on this thread. The next window's worker thread would
+        # otherwise free them and wait for a main loop that tests do not run.
+        del window, root
+        gc.collect()
+
+
+def wait_for(window, condition):
+    deadline = time.time() + 10
+    while not condition():
+        assert time.time() < deadline, "timed out"
+        window.update()
+        time.sleep(0.005)
+
+
+def open_gallery(window):
+    window._mode.set(GALLERY)
+    window._show_mode(GALLERY)
+    gallery = window._gallery
+    wait_for(window, lambda: gallery._visible() and all(
+        gallery._photos[place][0] in gallery._images for place in gallery._visible()))
+    return gallery
+
+
+def click(gallery, place, button):
+    x, y = gallery._corner(place)
+    gallery._canvas.event_generate(f"<Button-{button}>", x=x + 20, y=y + 20)
+
+
+def test_clicks_reject_keep_and_take_back(window):
+    gallery = open_gallery(window)
+    first, second = gallery._photos[0][0], gallery._photos[1][0]
+    click(gallery, 0, 1)
+    click(gallery, 1, 3)
+    assert window._session.choice_of(first) is Choice.reject
+    assert window._session.choice_of(second) is Choice.keep
+    click(gallery, 0, 1)
+    assert window._session.choice_of(first) is None
+    assert gallery._photos[0][0] == first  # nothing moved while choosing
+
+
+def test_only_photos_in_view_are_loaded(window):
+    gallery = open_gallery(window)
+    assert len(gallery._thumbs) < 40
+
+
+def test_arrow_keys_do_nothing_until_back_to_one_by_one(window):
+    open_gallery(window)
+    window._choose(Choice.reject)
+    assert window._session.summary().reviewed == 0
+    window._mode.set(ONE_BY_ONE)
+    window._show_mode(ONE_BY_ONE)
+    wait_for(window, window._picture_ready)
+    window._choose(Choice.reject)
+    assert window._session.summary().reviewed == 1
+
+
+def test_deleted_photos_leave_the_gallery(window):
+    gallery = open_gallery(window)
+    photo = gallery._photos[0][0]
+    click(gallery, 0, 1)
+    window._delete()
+    wait_for(window, lambda: not window._busy)
+    assert not photo.path.exists()
+    assert photo not in [p for p, _ in gallery._photos]

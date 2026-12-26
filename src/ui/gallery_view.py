@@ -1,0 +1,208 @@
+"""A scrolling gallery of photos, likeliest reject first."""
+
+import tkinter as tk
+from collections import OrderedDict
+from concurrent.futures import Future, ThreadPoolExecutor, wait
+from tkinter import ttk
+
+import customtkinter as ctk
+from PIL import ImageTk
+
+from ..models.review import Choice, Photo
+from ..utils.image_loader import open_picture
+from .theme import BG_INPUT, BG_SURFACE, BORDER, ERROR, FG, FG_DIM, SUCCESS
+
+THUMB = 170
+GAP = 12
+CAPTION = 40
+TILE_WIDTH = THUMB + GAP
+TILE_HEIGHT = THUMB + CAPTION + GAP
+KEEP_LOADED = 400
+LOADING_MS = 60
+
+OUTLINES = {Choice.reject: ERROR, Choice.keep: SUCCESS, Choice.skip: FG_DIM}
+BADGES = {Choice.reject: "REJECTED", Choice.keep: "KEPT", Choice.skip: "SKIPPED"}
+
+
+class GalleryView(ctk.CTkFrame):
+    """Draws only the photos in view, so the number of photos does not matter.
+
+    The order stays as it was when the photos were given, so that nothing moves
+    under the pointer while choosing.
+    """
+
+    def __init__(self, parent, get_photos, choice_of, type_of, on_mark):
+        """get_photos() gives (photo, chance) pairs; on_mark(photo, choice) saves a choice."""
+        super().__init__(parent, fg_color="transparent")
+        self._get_photos = get_photos
+        self._choice_of = choice_of
+        self._type_of = type_of
+        self._on_mark = on_mark
+        self._photos: list[tuple[Photo, float | None]] = []
+        self._pool = ThreadPoolExecutor(2, thread_name_prefix="gallery")
+        self._thumbs: OrderedDict[Photo, Future] = OrderedDict()
+        self._images: dict[Photo, ImageTk.PhotoImage] = {}
+        self._timer: str | None = None
+        self.enabled = True
+
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(1, weight=1)
+
+        top = ctk.CTkFrame(self, fg_color="transparent")
+        top.grid(row=0, column=0, columnspan=2, sticky=tk.EW, pady=(0, 6))
+        self._note = ctk.CTkLabel(top, text="", text_color=FG_DIM, font=ctk.CTkFont(size=12))
+        self._note.pack(side=tk.LEFT)
+        ctk.CTkButton(top, text="Sort again", width=100, command=self.reload,
+                      fg_color=BG_INPUT, hover_color=BORDER, text_color=FG,
+                      border_width=1, border_color=BORDER).pack(side=tk.RIGHT)
+
+        self._canvas = tk.Canvas(self, bg=BG_SURFACE, highlightthickness=0,
+                                 yscrollincrement=TILE_HEIGHT // 3)
+        self._canvas.grid(row=1, column=0, sticky=tk.NSEW)
+        self._scrollbar = ttk.Scrollbar(self, orient=tk.VERTICAL, command=self._scroll)
+        self._scrollbar.grid(row=1, column=1, sticky=tk.NS)
+        self._canvas.configure(yscrollcommand=self._scrollbar.set)
+
+        self._canvas.bind("<Configure>", lambda _: self.draw())
+        self._canvas.bind("<Button-1>", lambda e: self._click(e, Choice.reject))
+        self._canvas.bind("<Button-3>", lambda e: self._click(e, Choice.keep))
+        self._canvas.bind("<MouseWheel>", lambda e: self._wheel(-1 if e.delta > 0 else 1))
+        self._canvas.bind("<Button-4>", lambda _: self._wheel(-1))  # Linux
+        self._canvas.bind("<Button-5>", lambda _: self._wheel(1))
+
+    def reload(self) -> None:
+        """Sort by the newest chances. Photos with a choice leave the gallery."""
+        self._photos = self._get_photos()
+        if not self._photos:
+            note = "Every photo has a choice."
+        elif self._photos[0][1] is None:
+            note = "Not sorted yet: keep or reject a few photos first."
+        else:
+            note = "Likeliest rejects first."
+        self._note.configure(text=f"{note}  Left-click rejects, right-click keeps, "
+                                  "the same click again takes it back.")
+        self._canvas.yview_moveto(0)
+        self.draw()
+
+    def release_files(self) -> None:
+        """Close every photo file, so that Windows lets the photos be moved or deleted."""
+        loading = list(self._thumbs.values())
+        self._thumbs.clear()
+        for thumb in loading:
+            thumb.cancel()
+        wait([thumb for thumb in loading if not thumb.cancelled()])
+
+    def close(self) -> None:
+        if self._timer:
+            self.after_cancel(self._timer)
+            self._timer = None
+        self._pool.shutdown(wait=False, cancel_futures=True)
+
+    # ── Drawing ────────────────────────────────────────────────
+
+    def _columns(self) -> int:
+        return max(1, (self._canvas.winfo_width() - GAP) // TILE_WIDTH)
+
+    def _visible(self) -> range:
+        """The places in the list that are in view."""
+        columns = self._columns()
+        top = self._canvas.canvasy(0)
+        bottom = top + self._canvas.winfo_height()
+        first = max(0, int((top - GAP) // TILE_HEIGHT)) * columns
+        last = (int((bottom - GAP) // TILE_HEIGHT) + 1) * columns
+        return range(min(first, len(self._photos)), min(last, len(self._photos)))
+
+    def _corner(self, place: int) -> tuple[int, int]:
+        columns = self._columns()
+        left = (self._canvas.winfo_width() - columns * TILE_WIDTH + GAP) // 2
+        return left + place % columns * TILE_WIDTH, GAP + place // columns * TILE_HEIGHT
+
+    def draw(self) -> None:
+        if self._timer:
+            self.after_cancel(self._timer)
+            self._timer = None
+        if not self.winfo_ismapped():
+            return
+        width = self._canvas.winfo_width()
+        rows = -(-len(self._photos) // self._columns())
+        height = max(GAP + rows * TILE_HEIGHT, self._canvas.winfo_height())
+        self._canvas.configure(scrollregion=(0, 0, width, height))
+
+        self._canvas.delete("all")
+        visible = self._visible()
+        in_view = {self._photos[place][0] for place in visible}
+        self._images = {p: image for p, image in self._images.items() if p in in_view}
+        # Photos scrolled past before they loaded would only delay the ones in view.
+        for photo in [p for p, t in self._thumbs.items() if p not in in_view and not t.done()]:
+            self._thumbs.pop(photo).cancel()
+
+        waiting = False
+        for place in visible:
+            waiting |= self._draw_tile(place)
+        while len(self._thumbs) > KEEP_LOADED:
+            self._thumbs.popitem(last=False)
+        if waiting:
+            self._timer = self.after(LOADING_MS, self.draw)
+
+    def _draw_tile(self, place: int) -> bool:
+        """Draw one photo. Returns whether it is still loading."""
+        photo, chance = self._photos[place]
+        x, y = self._corner(place)
+        canvas = self._canvas
+        choice = self._choice_of(photo)
+
+        thumb = self._thumbs.get(photo)
+        if thumb is None and self.enabled:
+            thumb = self._pool.submit(lambda: open_picture(photo.path, THUMB)[0])
+            self._thumbs[photo] = thumb
+        elif thumb is not None:
+            self._thumbs.move_to_end(photo)
+
+        loading = thumb is not None and not thumb.done()
+        if photo not in self._images and thumb is not None and thumb.done():
+            try:
+                self._images[photo] = ImageTk.PhotoImage(thumb.result(), master=self)
+            except Exception:
+                pass  # shown as "Cannot be shown" below
+        canvas.create_rectangle(x, y, x + THUMB, y + THUMB, fill=BG_INPUT, outline="")
+        middle = (x + THUMB // 2, y + THUMB // 2)
+        if photo in self._images:
+            canvas.create_image(*middle, image=self._images[photo])
+        else:
+            canvas.create_text(*middle, text="..." if loading else "Cannot be shown", fill=FG_DIM)
+
+        if choice:
+            canvas.create_rectangle(x + 1, y + 1, x + THUMB - 1, y + THUMB - 1,
+                                    outline=OUTLINES[choice], width=4)
+            canvas.create_rectangle(x, y, x + 84, y + 22, fill=OUTLINES[choice], outline="")
+            canvas.create_text(x + 42, y + 11, text=BADGES[choice], fill="#ffffff",
+                               font=("", 9, "bold"))
+
+        kind = self._type_of(photo)
+        score = "Not compared yet" if chance is None else f"{chance:.0%} likely reject"
+        canvas.create_text(x, y + THUMB + 5, text=score, fill=FG, anchor=tk.NW, font=("", 10))
+        canvas.create_text(x, y + THUMB + 21, text=kind.value if kind else "", fill=FG_DIM,
+                           anchor=tk.NW, font=("", 9))
+        return loading
+
+    # ── Input ──────────────────────────────────────────────────
+
+    def _scroll(self, *args) -> None:
+        self._canvas.yview(*args)
+        self.draw()
+
+    def _wheel(self, steps: int) -> None:
+        self._canvas.yview_scroll(steps, "units")
+        self.draw()
+
+    def _click(self, event, choice: Choice) -> None:
+        if not self.enabled:
+            return
+        x, y = event.x, self._canvas.canvasy(event.y)
+        for place in self._visible():
+            left, top = self._corner(place)
+            if left <= x < left + THUMB and top <= y < top + THUMB + CAPTION:
+                photo = self._photos[place][0]
+                self._on_mark(photo, None if self._choice_of(photo) is choice else choice)
+                self.draw()
+                return

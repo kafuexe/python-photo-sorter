@@ -255,3 +255,71 @@ def test_skip_can_be_changed_by_going_back(library):
     session.choose(Choice.reject)
     assert session.summary().skipped == 0
     assert session.rejected_photos() == [photo]
+
+
+def test_unlikely_rejects_are_mixed_in(library):
+    session = scanned(library)
+    choose_by_name(session, 12)
+    unlikely = 0
+    for _ in range(12):
+        chance = session._chances.get(session.current.key, 1)
+        unlikely += chance < 0.5 and any(c >= 0.5 for p, c in session.ranked())
+        choose_by_name(session, 1)
+    assert 2 <= unlikely <= 4
+
+
+def test_ranked_puts_likely_rejects_first_and_unread_photos_last(library):
+    session = scanned(library)
+    choose_by_name(session, 20)
+    unread = next(p for p, _ in session.ranked() if "color" in p.key)
+    del session._rows[unread.key]
+    session.learn()
+
+    ranked = session.ranked()
+    assert len(ranked) == 40
+    assert ranked[-1] == (unread, None)
+    left = sum("black" in p.key for p, _ in ranked)
+    assert all("black" in p.key for p, _ in ranked[:left])
+
+
+def test_marking_from_the_gallery_keeps_the_photo_on_screen(library):
+    session = open_session(library)
+    session.choose(Choice.keep)
+    shown = session.current
+    other = session.ranked()[-1][0]
+    session.mark(other, Choice.reject)
+    assert session.current == shown
+    assert session.rejected_photos() == [other]
+    session.back()
+    assert session.current == other
+
+
+def test_marking_the_photo_on_screen_moves_on(library):
+    session = open_session(library)
+    shown = session.current
+    session.mark(shown, Choice.reject)
+    assert session.current not in (shown, None)
+
+
+def test_a_choice_taken_back_is_gone_after_reopening(library):
+    session = open_session(library)
+    photo = session.current
+    session.choose(Choice.reject)
+    session.mark(photo, None)
+    for s in (session, open_session(library)):
+        assert s.choice_of(photo) is None
+        assert s.summary().reviewed == 0
+        assert not s.can_go_back
+        assert photo in [p for p, _ in s.ranked()]
+
+
+def test_taking_back_the_choice_of_a_photo_reached_by_going_back(library):
+    session = open_session(library)
+    first = session.current
+    session.choose(Choice.keep)
+    second = session.current
+    session.choose(Choice.keep)
+    session.back()
+    session.back()
+    session.mark(first, None)
+    assert session.current == second

@@ -1,6 +1,7 @@
 """One review of a folder: what was chosen, what comes next, and what is left to reject."""
 
 import logging
+import random
 import shutil
 import threading
 import zlib
@@ -12,12 +13,12 @@ from typing import Callable
 
 import numpy as np
 
-from ...models.review import Choice, Photo, ReviewSummary
+from ...models.review import Choice, Photo, PictureType, ReviewSummary
 from ...steps.file_finder import BaseFileFinder
 from ...utils.image_loader import PICTURE_EXTENSIONS
 from ..processing_service import default_read_workers
 from .feature_cache import FeatureCache
-from .photo_features import describe
+from .photo_features import describe, picture_type
 from .reject_model import reject_chances
 from .selection_store import REVIEW_DIR, SelectionStore
 
@@ -28,8 +29,9 @@ MIN_CHOICES = 10
 MIN_OF_EACH = 2
 
 LIKELY = 0.5
-# Every fourth photo is picked at random, to find kinds of rejects not seen yet.
-RANDOM_EVERY = 4
+# One photo in every four, at a random moment, is one that is unlikely to be rejected.
+# Seeing only likely rejects would teach the app too little about the rest.
+UNLIKELY_EVERY = 4
 SAVE_EVERY = 1000
 
 
@@ -78,7 +80,8 @@ class ReviewSession:
         self._chances: dict[str, float] = {}
         self._current: Photo | None = None
         self._upcoming: Photo | None = None
-        self._pick_count = 0
+        self._random = random.Random()
+        self._turns: list[bool] = []  # for the next few photos: show an unlikely one?
         self._advance()
 
     # ── Looking through photos ─────────────────────────────────
@@ -116,6 +119,44 @@ class ReviewSession:
             self._position += 1
             self._advance()
 
+    def mark(self, photo: Photo, choice: Choice | None) -> None:
+        """Save a choice for any photo, as the gallery does. None takes the choice back."""
+        with self._lock:
+            if photo.key not in self._photos or self._choices.get(photo.key) is choice:
+                return
+            self._store.set_choice(photo, choice)
+            at_new_photo = self._position == len(self._history)
+            if choice is None:
+                del self._choices[photo.key]
+                index = self._history.index(photo.key)
+                del self._history[index]
+                if index < self._position:
+                    self._position -= 1
+            else:
+                if photo.key not in self._choices:
+                    self._history.append(photo.key)
+                    if at_new_photo:
+                        self._position += 1
+                self._choices[photo.key] = choice
+            waiting = self._current and self._current.key not in self._choices
+            if not (at_new_photo and waiting):
+                self._advance()
+
+    def ranked(self) -> list[tuple[Photo, float | None]]:
+        """Photos without a choice, likeliest reject first, each with its chance.
+
+        Photos with no chance yet come last.
+        """
+        with self._lock:
+            photos = [(p, self._chances.get(key)) for key, p in self._photos.items()
+                      if key not in self._choices]
+        return sorted(photos, key=lambda item: -1.0 if item[1] is None else item[1], reverse=True)
+
+    def type_of(self, photo: Photo) -> PictureType | None:
+        """What kind of picture it looks like, or None if it was not read yet."""
+        row = self._rows.get(photo.key)
+        return picture_type(row[2]) if row else None
+
     def back(self) -> None:
         """Return to the photo reviewed before this one. Its choice stays until changed."""
         with self._lock:
@@ -137,15 +178,25 @@ class ReviewSession:
         self._upcoming = self._pick(upcoming)
 
     def _pick(self, exclude: Photo | None) -> Photo | None:
-        """Choose a photo without a choice: mostly the likeliest reject, sometimes any."""
+        """Choose a photo without a choice: mostly the likeliest reject, sometimes an
+        unlikely one."""
         waiting = [key for key in self._photos
                    if key not in self._choices and (exclude is None or key != exclude.key)]
         if not waiting:
             return None
-        self._pick_count += 1
-        if self._chances and self._pick_count % RANDOM_EVERY:
-            return self._photos[max(waiting, key=lambda key: self._chances.get(key, 0.0))]
-        return self._photos[waiting[0]]
+        if not self._chances:
+            return self._photos[waiting[0]]
+        if not self._turns:
+            self._turns = [True] + [False] * (UNLIKELY_EVERY - 1)
+            self._random.shuffle(self._turns)
+        if self._turns.pop():
+            judged = sorted((key for key in waiting if key in self._chances),
+                            key=self._chances.__getitem__)
+            unlikely = [key for key in judged[:len(judged) // 2 + 1]
+                        if self._chances[key] < LIKELY]
+            if unlikely:
+                return self._photos[self._random.choice(unlikely)]
+        return self._photos[max(waiting, key=lambda key: self._chances.get(key, 0.0))]
 
     # ── Learning ───────────────────────────────────────────────
 

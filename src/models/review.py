@@ -9,6 +9,16 @@ class Choice(Enum):
     skip = "skip"  # no opinion: not shown again, and nothing is learned from it
 
 
+class PictureType(Enum):
+    """What kind of picture it is; the value is how the window names it."""
+    dark = "Dark or blank"
+    screenshot = "Screenshot"
+    document = "Document"
+    message = "From a messaging app"
+    camera = "Camera photo"
+    other = "Other picture"
+
+
 @dataclass(frozen=True)
 class Photo:
     """A picture under the reviewed folder. key is its path relative to that folder."""

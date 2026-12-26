@@ -2,10 +2,10 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
-from src.models.review import Photo
-from src.services.review.photo_features import FEATURE_COUNT, describe
+from src.models.review import Photo, PictureType
+from src.services.review.photo_features import FEATURE_COUNT, describe, picture_type
 from src.utils.image_loader import PICTURE_EXTENSIONS, open_picture
 
 SAMPLES = Path(__file__).parents[2] / "fixtures" / "samples"
@@ -58,3 +58,34 @@ def test_see_through_png_is_shown_on_white(tmp_path):
 def test_16_bit_gray_keeps_its_brightness(tmp_path):
     Image.fromarray(np.full((10, 10), 32768, dtype=np.uint16)).save(tmp_path / "a.png")
     assert open_picture(tmp_path / "a.png", 10)[0].getpixel((5, 5)) == (128, 128, 128)
+
+
+def noise(low, high, size=(400, 600)):
+    return Image.fromarray(np.random.default_rng(0).integers(low, high, (*size, 3), dtype=np.uint8))
+
+
+def page():
+    image = Image.new("RGB", (600, 800), (225, 222, 215))
+    draw = ImageDraw.Draw(image)
+    for y in range(40, 760, 24):
+        draw.text((40, y), "The quick brown fox jumps over the lazy dog " * 2, fill=(30, 30, 30),
+                  font_size=18)
+    return image
+
+
+@pytest.mark.parametrize("name, image, camera, expected", [
+    ("IMG_1.jpg", noise(0, 8), "Pixel", PictureType.dark),
+    ("IMG_2.jpg", page(), "Pixel", PictureType.document),
+    ("IMG_3.jpg", noise(40, 255), "Pixel", PictureType.camera),
+    ("IMG-20240615-WA0003.jpg", noise(40, 255), None, PictureType.message),
+    ("Screenshot_20240101.png", noise(40, 255), None, PictureType.screenshot),
+    ("a.png", noise(40, 255, (1200, 600)), None, PictureType.screenshot),
+    ("a.jpg", noise(40, 255), None, PictureType.other),
+])
+def test_picture_type(tmp_path, name, image, camera, expected):
+    exif = Image.Exif()
+    if camera:
+        exif[272] = camera
+    path = tmp_path / name
+    image.save(path, exif=exif)
+    assert picture_type(describe(Photo(name, path, path.stat().st_size, 0))) is expected

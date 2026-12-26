@@ -56,6 +56,14 @@ your choices, by how they look and by their metadata, and shows likely rejects f
 the window shows how many photos are rejected so far and an estimate of the final number, both
 with their size.
 
+The score uses how a photo looks, its metadata, and its type: dark or blank, screenshot, document,
+from a messaging app, camera photo, or other. One photo in four, at a random moment, is one that
+you are unlikely to reject, so that the app keeps learning about all kinds of photos.
+
+**Gallery** shows the photos without a choice side by side, likeliest rejects first. Left-click
+rejects a photo, right-click keeps it, and the same click again takes the choice back.
+**Sort again** updates the order.
+
 Nothing is removed while you choose. Only the photos you rejected yourself are affected by
 **Move rejected** and **Delete rejected**; deleting asks first and is permanent.
 

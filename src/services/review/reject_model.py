@@ -2,22 +2,22 @@
 
 import numpy as np
 
-from .photo_features import PICTURE_COUNT
+from .photo_features import LOOKS, METADATA, TYPE
 
 NEIGHBOURS = 5
-PICTURE_WEIGHT = 0.7
+# How much each part of a photo's description counts; together they make 1.
+WEIGHTS = {LOOKS: 0.55, METADATA: 0.2, TYPE: 0.25}
 RIDGE = 3.0
 CHUNK = 4096
 
 
 def _prepare(features: np.ndarray) -> np.ndarray:
-    """Put every number on one scale, and let looks count for more than metadata."""
+    """Put every number on one scale, then weigh looks, metadata and picture type."""
     spread = features.std(axis=0)
     scaled = (features - features.mean(axis=0)) / np.where(spread > 1e-6, spread, 1)
     scaled = np.clip(scaled, -3, 3)
-    looks = 1 + PICTURE_COUNT
-    scaled[:, :looks] *= np.sqrt(PICTURE_WEIGHT / looks)
-    scaled[:, looks:] *= np.sqrt((1 - PICTURE_WEIGHT) / (features.shape[1] - looks))
+    for part, weight in WEIGHTS.items():
+        scaled[:, part] *= np.sqrt(weight / (part.stop - part.start))
     return scaled
 
 

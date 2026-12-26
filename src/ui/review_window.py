@@ -16,13 +16,16 @@ from ..models.review import Choice, Photo
 from ..services.review.review_session import MIN_CHOICES, MIN_OF_EACH, ReviewSession
 from ..steps.file_finder import BaseFileFinder
 from ..utils.image_loader import open_picture
-from .theme import (BG, BG_INPUT, BG_SURFACE, BORDER, ERROR, FG, FG_DIM, FG_HEADING,
+from .gallery_view import GalleryView
+from .theme import (ACCENT, BG, BG_INPUT, BG_SURFACE, BORDER, ERROR, FG, FG_DIM, FG_HEADING,
                     SUCCESS, WARN)
 
 logger = logging.getLogger(__name__)
 
 PREVIEW_SIDE = 1600
 REFRESH_MS = 250
+ONE_BY_ONE = "One by one"
+GALLERY = "Gallery"
 BADGES = {
     Choice.reject: ("REJECTED", ERROR),
     Choice.keep: ("KEPT", SUCCESS),
@@ -74,7 +77,7 @@ class ReviewWindow(ctk.CTkToplevel):
 
     def _build_ui(self) -> None:
         self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(1, weight=1)
+        self.grid_rowconfigure(2, weight=1)
 
         header = ctk.CTkFrame(self, fg_color="transparent")
         header.grid(row=0, column=0, sticky=tk.EW, padx=20, pady=(16, 8))
@@ -84,17 +87,25 @@ class ReviewWindow(ctk.CTkToplevel):
         self._estimate_label = self._stat(header, 1, "Estimated total rejects", WARN)
         self._reviewed_label = self._stat(header, 2, "Reviewed", FG_HEADING)
 
+        self._mode = ctk.CTkSegmentedButton(self, values=[ONE_BY_ONE, GALLERY],
+                                            command=self._show_mode,
+                                            selected_color=ACCENT, text_color=FG)
+        self._mode.set(ONE_BY_ONE)
+        self._mode.grid(row=1, column=0, pady=(0, 8))
+
         self._canvas = tk.Canvas(self, bg=BG_SURFACE, highlightthickness=0)
-        self._canvas.grid(row=1, column=0, sticky=tk.NSEW, padx=20)
+        self._canvas.grid(row=2, column=0, sticky=tk.NSEW, padx=20)
 
         self._name_label = ctk.CTkLabel(self, text="", text_color=FG)
-        self._name_label.grid(row=2, column=0, pady=(8, 0))
+        self._name_label.grid(row=3, column=0, pady=(8, 0))
         self._hint_label = ctk.CTkLabel(self, text="", text_color=FG_DIM,
                                         font=ctk.CTkFont(size=12))
-        self._hint_label.grid(row=3, column=0)
+        self._hint_label.grid(row=4, column=0)
+
+        self._gallery: GalleryView | None = None  # made when first opened
 
         choices = ctk.CTkFrame(self, fg_color="transparent")
-        choices.grid(row=4, column=0, pady=(8, 8))
+        choices.grid(row=5, column=0, pady=(8, 8))
         big = ctk.CTkFont(size=15, weight="bold")
         self._reject_button = ctk.CTkButton(
             choices, text="\u2190  Reject", width=170, height=44, font=big,
@@ -113,7 +124,7 @@ class ReviewWindow(ctk.CTkToplevel):
         self._keep_button.pack(side=tk.LEFT)
 
         footer = ctk.CTkFrame(self, fg_color=BG_SURFACE, corner_radius=0)
-        footer.grid(row=5, column=0, sticky=tk.EW)
+        footer.grid(row=6, column=0, sticky=tk.EW)
         self._status_label = ctk.CTkLabel(footer, text="", text_color=FG_DIM,
                                           font=ctk.CTkFont(size=12))
         self._status_label.pack(side=tk.LEFT, padx=20, pady=10)
@@ -192,10 +203,42 @@ class ReviewWindow(ctk.CTkToplevel):
             self._refresh()
         self._ticking = self.after(REFRESH_MS, self._tick)
 
+    # ── Gallery ────────────────────────────────────────────────
+
+    def _in_gallery(self) -> bool:
+        return self._mode.get() == GALLERY
+
+    def _show_mode(self, _mode: str) -> None:
+        if not self._session:
+            self._mode.set(ONE_BY_ONE)
+            return
+        if self._in_gallery():
+            if self._gallery is None:
+                self._gallery = GalleryView(self, self._session.ranked, self._session.choice_of,
+                                            self._session.type_of, self._mark)
+            # Covers everything between the header and the footer.
+            self._gallery.grid(row=2, column=0, rowspan=4, sticky=tk.NSEW, padx=20)
+            self._gallery.lift()
+            self._gallery.update_idletasks()
+            self._gallery.reload()
+        else:
+            self._gallery.grid_remove()
+            self._refresh()
+        self.focus_set()  # so that the arrow keys go to the photos
+
+    def _mark(self, photo: Photo, choice: Choice | None) -> None:
+        try:
+            self._session.mark(photo, choice)
+        except OSError as e:
+            messagebox.showerror("Error", f"Could not save your choice:\n{e}", parent=self)
+            return
+        self._learn_needed.set()
+        self._refresh()
+
     # ── Choosing ───────────────────────────────────────────────
 
     def _choose(self, choice: Choice) -> None:
-        if self._busy or not self._session or not self._session.current:
+        if self._busy or self._in_gallery() or not self._session or not self._session.current:
             return
         # Only a photo that was on screen can be judged; this ignores a held-down key.
         if not self._picture_ready():
@@ -209,7 +252,7 @@ class ReviewWindow(ctk.CTkToplevel):
         self._refresh()
 
     def _back(self) -> None:
-        if self._session and not self._busy:
+        if self._session and not self._busy and not self._in_gallery():
             self._session.back()
             self._refresh()
 
@@ -267,8 +310,11 @@ class ReviewWindow(ctk.CTkToplevel):
 
         if photo:
             taken = datetime.fromtimestamp(photo.mtime).strftime("%Y-%m-%d")
-            self._name_label.configure(
-                text=f"{photo.key}  \u00b7  {format_size(photo.size)}  \u00b7  modified {taken}")
+            name = f"{photo.key}  \u00b7  {format_size(photo.size)}  \u00b7  modified {taken}"
+            kind = session.type_of(photo)
+            if kind:
+                name += f"  \u00b7  {kind.value}"
+            self._name_label.configure(text=name)
             if session.choice_of(photo):
                 hint = "You already chose for this one. Choose again to change it or to go on."
             elif session.looks_rejected(photo):
@@ -371,6 +417,8 @@ class ReviewWindow(ctk.CTkToplevel):
         self._busy = True
         self._removed = 0
         self._previews.clear()  # an open file cannot be moved on Windows
+        if self._gallery:
+            self._gallery.enabled = False
 
         def progress(done: int) -> None:
             self._removed = done
@@ -379,6 +427,8 @@ class ReviewWindow(ctk.CTkToplevel):
             try:
                 # Let a preview that is still loading close its file first.
                 self._loader.submit(lambda: None).result()
+                if self._gallery:
+                    self._gallery.release_files()
                 self._outcome = (verb, *action(progress))
             except Exception as e:
                 logger.exception("%s failed", verb)
@@ -392,6 +442,10 @@ class ReviewWindow(ctk.CTkToplevel):
         self._outcome = None
         self._busy = False
         self._learn_needed.set()
+        if self._gallery:
+            self._gallery.enabled = True
+            if self._in_gallery():
+                self._gallery.reload()
         self._refresh()
         text = f"{verb} {count_photos(done)}."
         if problems:
@@ -413,6 +467,8 @@ class ReviewWindow(ctk.CTkToplevel):
                                    parent=self)
             return False
         self._cancel.set()  # the scan saves what it has read, then stops
+        if self._gallery:
+            self._gallery.close()
         self._loader.shutdown(wait=False, cancel_futures=True)
         self.after_cancel(self._ticking)
         if self._redraw:

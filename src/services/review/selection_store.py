@@ -10,6 +10,7 @@ logger = logging.getLogger(__name__)
 
 REVIEW_DIR = ".photo_sorter"
 SELECTIONS_FILE = "selections.jsonl"
+CLEARED = "cleared"  # written when a choice is taken back
 
 
 class SelectionStore:
@@ -32,7 +33,8 @@ class SelectionStore:
         for line in text.splitlines():
             try:
                 entry = json.loads(line)
-                Choice(entry["choice"])
+                if entry["choice"] != CLEARED:
+                    Choice(entry["choice"])
                 entry["path"], entry["size"], entry["mtime"]
             except (ValueError, KeyError, TypeError):
                 logger.warning("Skipping unreadable line in %s", self._path)
@@ -40,7 +42,10 @@ class SelectionStore:
             self._remember(entry)
 
     def _remember(self, entry: dict) -> None:
-        self._entries[entry["path"]] = entry
+        if entry["choice"] == CLEARED:
+            self._entries.pop(entry["path"], None)
+        else:
+            self._entries[entry["path"]] = entry
         if entry.get("moved_to"):
             # Kept apart: a new photo at the old path must not make this one forgotten.
             self._moved_to.add(entry["moved_to"])
@@ -68,8 +73,9 @@ class SelectionStore:
         """Where rejected photos were moved, for those still inside the reviewed folder."""
         return set(self._moved_to)
 
-    def set_choice(self, photo: Photo, choice: Choice) -> None:
-        self._write({"path": photo.key, "choice": choice.value,
+    def set_choice(self, photo: Photo, choice: Choice | None) -> None:
+        """Save a choice, or take back the earlier one when choice is None."""
+        self._write({"path": photo.key, "choice": choice.value if choice else CLEARED,
                      "size": photo.size, "mtime": photo.mtime})
 
     def set_removed(self, photo: Photo, how: str, moved_to: str | None = None) -> None:
