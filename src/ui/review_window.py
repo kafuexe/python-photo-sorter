@@ -16,7 +16,9 @@ from ..models.review import Choice, Photo
 from ..services.review.review_session import MIN_CHOICES, MIN_OF_EACH, ReviewSession
 from ..steps.file_finder import BaseFileFinder
 from ..utils.image_loader import open_picture
-from .gallery_view import GalleryView
+from .gallery_view import LARGE_SIDE, GalleryView
+from .graph_view import GraphView
+from .large_preview import LargePreview
 from .theme import (ACCENT, BG, BG_INPUT, BG_SURFACE, BORDER, ERROR, FG, FG_DIM, FG_HEADING,
                     SUCCESS, WARN)
 
@@ -26,6 +28,7 @@ PREVIEW_SIDE = 1600
 REFRESH_MS = 250
 ONE_BY_ONE = "One by one"
 GALLERY = "Gallery"
+GRAPH = "Graph"
 BADGES = {
     Choice.reject: ("REJECTED", ERROR),
     Choice.keep: ("KEPT", SUCCESS),
@@ -87,7 +90,7 @@ class ReviewWindow(ctk.CTkToplevel):
         self._estimate_label = self._stat(header, 1, "Estimated total rejects", WARN)
         self._reviewed_label = self._stat(header, 2, "Reviewed", FG_HEADING)
 
-        self._mode = ctk.CTkSegmentedButton(self, values=[ONE_BY_ONE, GALLERY],
+        self._mode = ctk.CTkSegmentedButton(self, values=[ONE_BY_ONE, GALLERY, GRAPH],
                                             command=self._show_mode,
                                             selected_color=ACCENT, text_color=FG)
         self._mode.set(ONE_BY_ONE)
@@ -103,6 +106,7 @@ class ReviewWindow(ctk.CTkToplevel):
         self._hint_label.grid(row=4, column=0)
 
         self._gallery: GalleryView | None = None  # made when first opened
+        self._graph: GraphView | None = None
 
         choices = ctk.CTkFrame(self, fg_color="transparent")
         choices.grid(row=5, column=0, pady=(8, 8))
@@ -203,15 +207,21 @@ class ReviewWindow(ctk.CTkToplevel):
             self._refresh()
         self._ticking = self.after(REFRESH_MS, self._tick)
 
-    # ── Gallery ────────────────────────────────────────────────
+    # ── Gallery and graph ──────────────────────────────────────
 
     def _in_gallery(self) -> bool:
         return self._mode.get() == GALLERY
+
+    def _one_by_one(self) -> bool:
+        return self._mode.get() == ONE_BY_ONE
 
     def _show_mode(self, _mode: str) -> None:
         if not self._session:
             self._mode.set(ONE_BY_ONE)
             return
+        for view in (self._gallery, self._graph):
+            if view:
+                view.grid_remove()
         if self._in_gallery():
             if self._gallery is None:
                 self._gallery = GalleryView(self, self._session.ranked, self._session.chosen,
@@ -221,10 +231,21 @@ class ReviewWindow(ctk.CTkToplevel):
             self._gallery.lift()
             self._gallery.update_idletasks()
             self._gallery.reload()
+        elif self._mode.get() == GRAPH:
+            if self._graph is None:
+                self._graph = GraphView(self, self._session, self._enlarge)
+            self._graph.grid(row=2, column=0, rowspan=4, sticky=tk.NSEW, padx=20)
+            self._graph.lift()
+            self._graph.update_idletasks()
+            self._graph.reload()
         else:
-            self._gallery.grid_remove()
             self._refresh()
         self.focus_set()  # so that the arrow keys go to the photos
+
+    def _enlarge(self, photo: Photo) -> None:
+        if not self._busy:
+            large = self._loader.submit(lambda: open_picture(photo.path, LARGE_SIDE)[0])
+            LargePreview(self, large, None, photo.key)
 
     def _mark(self, photos: list[Photo], choice: Choice | None) -> None:
         try:
@@ -238,7 +259,7 @@ class ReviewWindow(ctk.CTkToplevel):
     # ── Choosing ───────────────────────────────────────────────
 
     def _choose(self, choice: Choice) -> None:
-        if self._busy or self._in_gallery() or not self._session or not self._session.current:
+        if self._busy or not self._one_by_one() or not self._session or not self._session.current:
             return
         # Only a photo that was on screen can be judged; this ignores a held-down key.
         if not self._picture_ready():
@@ -252,7 +273,7 @@ class ReviewWindow(ctk.CTkToplevel):
         self._refresh()
 
     def _back(self) -> None:
-        if self._session and not self._busy and not self._in_gallery():
+        if self._session and not self._busy and self._one_by_one():
             self._session.back()
             self._refresh()
 
@@ -446,6 +467,8 @@ class ReviewWindow(ctk.CTkToplevel):
             self._gallery.enabled = True
             if self._in_gallery():
                 self._gallery.reload()
+        if self._mode.get() == GRAPH:
+            self._graph.reload()
         self._refresh()
         text = f"{verb} {count_photos(done)}."
         if problems:
@@ -469,6 +492,8 @@ class ReviewWindow(ctk.CTkToplevel):
         self._cancel.set()  # the scan saves what it has read, then stops
         if self._gallery:
             self._gallery.close()
+        if self._graph:
+            self._graph.close()
         self._loader.shutdown(wait=False, cancel_futures=True)
         self.after_cancel(self._ticking)
         if self._redraw:

@@ -18,7 +18,7 @@ from ...steps.file_finder import BaseFileFinder
 from ...utils.image_loader import PICTURE_EXTENSIONS
 from ..processing_service import default_read_workers
 from .feature_cache import FeatureCache
-from .photo_features import describe, picture_type
+from .photo_features import METADATA, describe, picture_type
 from .reject_model import reject_chances
 from .selection_store import REVIEW_DIR, SelectionStore
 
@@ -162,6 +162,13 @@ class ReviewSession:
         """What kind of picture it looks like, or None if it was not read yet."""
         row = self._rows.get(photo.key)
         return picture_type(row[2]) if row else None
+
+    def metadata(self) -> tuple[list[Photo], np.ndarray]:
+        """The photos read so far, and a row with each one's metadata numbers."""
+        with self._lock:
+            photos = [photo for key, photo in self._photos.items() if key in self._rows]
+            rows = [self._rows[photo.key][2][METADATA] for photo in photos]
+        return photos, np.array(rows)
 
     def back(self) -> None:
         """Return to the photo reviewed before this one. Its choice stays until changed."""

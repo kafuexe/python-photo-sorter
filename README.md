@@ -69,6 +69,17 @@ mouse wheel, or the slider, change the size of the photos.
 **Sort again** updates the order. **Select several** lets you select photos with a click, or a
 range with Shift-click, and then reject or keep them all at once.
 
+**Graph** shows the same photos as linked dots, from green (likely kept) to red (likely rejected).
+Photos with similar metadata are linked and lie together. Hold the pointer over a dot to see which
+photo it is; click to enlarge it, drag to move, and use the mouse wheel to zoom.
+
+- **Photos** has one dot per photo. Links between photos you will likely keep are thicker, and a
+  photo is larger the more of them it has. Links to likely rejects make it smaller. A white ring
+  means that you chose, and gray that the chance is not known. Of a folder with more than 10,000
+  photos, it shows 10,000 picked at random.
+- **Groups** has one circle per picture type and top folder, with its number of photos and average
+  chance. Click a circle to see only its photos.
+
 Nothing is removed while you choose. Only the photos you rejected yourself are affected by
 **Move rejected** and **Delete rejected**; deleting asks first and is permanent.
 
