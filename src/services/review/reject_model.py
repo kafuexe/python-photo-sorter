@@ -60,6 +60,10 @@ def _nearest(known: np.ndarray, rejected: np.ndarray, everything: np.ndarray) ->
     return result
 
 
+def _chances(known: np.ndarray, rejected: np.ndarray, everything: np.ndarray) -> np.ndarray:
+    return (_logistic(known, rejected, everything) + _nearest(known, rejected, everything)) / 2
+
+
 def reject_chances(features: np.ndarray, marked: np.ndarray, rejected: np.ndarray) -> np.ndarray:
     """The chance, 0 to 1, that each photo would be rejected.
 
@@ -67,6 +71,20 @@ def reject_chances(features: np.ndarray, marked: np.ndarray, rejected: np.ndarra
     rejected: for each of those rows, 1 if it was rejected, else 0.
     """
     scaled = _prepare(features)
-    known = scaled[marked]
+    return _chances(scaled[marked], rejected.astype(np.float64), scaled)
+
+
+def chances_unseen(features: np.ndarray, marked: np.ndarray, rejected: np.ndarray,
+                   part: np.ndarray) -> np.ndarray:
+    """The chance for each marked photo, worked out without its own choice.
+
+    part: a number for each marked photo. Each part is guessed from the choices in the others,
+    so photos that are nearly the same must be in the same part.
+    """
+    known = _prepare(features)[marked]
     rejected = rejected.astype(np.float64)
-    return (_logistic(known, rejected, scaled) + _nearest(known, rejected, scaled)) / 2
+    result = np.empty(len(marked))
+    for number in np.unique(part):
+        hidden = part == number
+        result[hidden] = _chances(known[~hidden], rejected[~hidden], known[hidden])
+    return result

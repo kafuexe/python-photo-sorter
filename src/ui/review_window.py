@@ -15,6 +15,7 @@ from PIL import Image, ImageTk
 from ..models.review import Choice, Photo
 from ..services.review.review_session import MIN_CHOICES, MIN_OF_EACH, ReviewSession
 from ..steps.file_finder import BaseFileFinder
+from ..utils.format_utils import format_size
 from ..utils.image_loader import open_picture
 from .gallery_view import LARGE_SIDE, GalleryView
 from .graph_view import GraphView
@@ -34,12 +35,6 @@ BADGES = {
     Choice.keep: ("KEPT", SUCCESS),
     Choice.skip: ("SKIPPED", BORDER),
 }
-
-
-def format_size(size: int) -> str:
-    """Sizes in GB, or in MB when they would round to almost nothing."""
-    gb = size / 1024 ** 3
-    return f"{gb:,.2f} GB" if gb >= 0.1 or size == 0 else f"{size / 1024 ** 2:,.1f} MB"
 
 
 def count_photos(count: int) -> str:
@@ -88,6 +83,8 @@ class ReviewWindow(ctk.CTkToplevel):
             header.grid_columnconfigure(column, weight=1, uniform="stats")
         self._rejected_label = self._stat(header, 0, "Rejected so far", ERROR)
         self._estimate_label = self._stat(header, 1, "Estimated total rejects", WARN)
+        self._accuracy_label = ctk.CTkLabel(self._estimate_label.master, text="", height=18,
+                                            text_color=FG_DIM, font=ctk.CTkFont(size=12))
         self._reviewed_label = self._stat(header, 2, "Reviewed", FG_HEADING)
 
         self._mode = ctk.CTkSegmentedButton(self, values=[ONE_BY_ONE, GALLERY, GRAPH],
@@ -192,6 +189,7 @@ class ReviewWindow(ctk.CTkToplevel):
                 started = time.perf_counter()
                 try:
                     session.learn()
+                    session.find_similar()
                 except Exception:
                     logger.exception("Could not update the suggestions")
                 # One update covers several choices or scans. Resting longer than the work
@@ -225,7 +223,9 @@ class ReviewWindow(ctk.CTkToplevel):
         if self._in_gallery():
             if self._gallery is None:
                 self._gallery = GalleryView(self, self._session.ranked, self._session.chosen,
-                                            self._session.choice_of, self._session.type_of, self._mark)
+                                            self._session.similar_shots,
+                                            self._session.choice_of, self._session.type_of,
+                                            self._mark)
             # Covers everything between the header and the footer.
             self._gallery.grid(row=2, column=0, rowspan=4, sticky=tk.NSEW, padx=20)
             self._gallery.lift()
@@ -247,10 +247,10 @@ class ReviewWindow(ctk.CTkToplevel):
             large = self._loader.submit(lambda: open_picture(photo.path, LARGE_SIDE)[0])
             LargePreview(self, large, None, photo.key)
 
-    def _mark(self, photos: list[Photo], choice: Choice | None) -> None:
+    def _mark(self, photos: list[Photo], choice: Choice | None, teaches: bool) -> None:
         try:
             for photo in photos:
-                self._session.mark(photo, choice)
+                self._session.mark(photo, choice, teaches)
         except OSError as e:
             messagebox.showerror("Error", f"Could not save every choice:\n{e}", parent=self)
         self._learn_needed.set()
@@ -307,6 +307,13 @@ class ReviewWindow(ctk.CTkToplevel):
             estimate = (f"~{count_photos(summary.estimated)}"
                         f" \u00b7 ~{format_size(summary.estimated_bytes)}")
         self._estimate_label.configure(text=estimate)
+        if summary.accuracy:
+            self._accuracy_label.configure(
+                text=f"{summary.accuracy.right:.0%} right"
+                     f" \u00b7 finds {summary.accuracy.rejects_found:.0%} of rejects")
+            self._accuracy_label.pack(anchor=tk.W, padx=12, pady=(0, 6))
+        else:
+            self._accuracy_label.pack_forget()
         reviewed = f"{summary.reviewed:,} of {summary.total:,}"
         if summary.skipped:
             reviewed += f" \u00b7 {summary.skipped:,} skipped"

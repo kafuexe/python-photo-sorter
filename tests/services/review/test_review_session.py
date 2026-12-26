@@ -336,3 +336,21 @@ def test_chosen_lists_photos_by_choice_newest_first(library):
     assert session.chosen(Choice.reject) == [third, first]
     assert session.chosen(Choice.keep) == [second]
     assert session.chosen(Choice.skip) == []
+
+
+def test_accuracy_appears_with_enough_choices(library):
+    session = scanned(library)
+    choose_by_name(session, 19)
+    assert session.summary().accuracy is None
+    choose_by_name(session, 20)
+    accuracy = session.summary().accuracy
+    assert accuracy.right > 0.9 and accuracy.rejects_found > 0.9
+
+
+def test_accuracy_is_low_when_choices_follow_no_pattern(library):
+    session = scanned(library)
+    colors = [p for p in session._photos.values() if "color" in p.key]
+    for i, photo in enumerate(colors):
+        session.mark(photo, Choice.reject if i % 2 else Choice.keep)
+    session.learn()
+    assert session.summary().accuracy.right < 0.75

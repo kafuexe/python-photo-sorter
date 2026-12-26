@@ -55,10 +55,11 @@ python -m src
 After you keep or reject 10 photos, at least 2 of each, the app compares the other photos with
 your choices, by how they look and by their metadata, and shows likely rejects first. The top of
 the window shows how many photos are rejected so far and an estimate of the final number, both
-with their size.
+with their size. From 20 choices on it also shows how good the guesses are, by guessing your own
+choices without looking at them: how many it gets right, and how many of your rejects it finds.
 
-The score uses how a photo looks, its metadata, and its type: dark or blank, screenshot, document,
-from a messaging app, camera photo, or other. One photo in four, at a random moment, is one that
+The score uses how a photo looks, including how blurry it is, its metadata, and its type: dark or
+blank, dark and blurry (as when taken in a pocket), screenshot, document, from a messaging app, camera photo, or other. One photo in four, at a random moment, is one that
 you are unlikely to reject, so that the app keeps learning about all kinds of photos.
 
 **Gallery** shows the photos without a choice side by side, likeliest rejects first. The filter at
@@ -68,6 +69,11 @@ middle-click shows the photo larger, until the next click anywhere. Ctrl and the
 mouse wheel, or the slider, change the size of the photos.
 **Sort again** updates the order. **Select several** lets you select photos with a click, or a
 range with Shift-click, and then reject or keep them all at once.
+
+**Similar shots**, also in the filter, puts copies, bursts and retakes of the same thing together,
+with the sharpest first. The button above each group keeps that one and rejects the others that
+have no choice yet; nothing is rejected until you click. Rejecting a photo here does not teach the
+app that you dislike photos like it.
 
 **Graph** shows the same photos as linked dots, from green (likely kept) to red (likely rejected).
 Photos with similar metadata are linked and lie together. Hold the pointer over a dot to see which

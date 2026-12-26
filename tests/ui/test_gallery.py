@@ -12,7 +12,7 @@ import customtkinter as ctk
 from src.models.review import Choice
 from src.steps import FileFinder
 from src.ui import review_window
-from src.ui.gallery_view import MAX_SIZE, MIN_SIZE
+from src.ui.gallery_view import MAX_SIZE, MIN_SIZE, SIMILAR
 from src.ui.large_preview import LargePreview
 from src.ui.review_window import GALLERY, ONE_BY_ONE, ReviewWindow
 
@@ -227,3 +227,52 @@ def test_photo_stays_in_view_when_the_size_changes(window):
     for size in (MAX_SIZE, MIN_SIZE, 250):
         gallery.resize_photos(size, place)
         assert place in gallery._visible()
+
+
+def open_similar(window, groups):
+    """Show these photos as groups, whatever the app itself found."""
+    wait_for(window, lambda: window._session._compared == 40)
+    window._session._similar = [[photo.key for photo in group] for group in groups]
+    gallery = open_gallery(window)
+    gallery._filter.set(SIMILAR)
+    gallery.reload()
+    return gallery
+
+
+def press_header_button(gallery):
+    (left, top, right, bottom), _ = gallery._buttons[0]
+    gallery._canvas.event_generate("<Button-1>", x=(left + right) // 2,
+                                   y=(top + bottom) // 2 - int(gallery._canvas.canvasy(0)))
+
+
+def test_similar_shots_are_rejected_only_with_the_button(window):
+    photos = list(window._session._photos.values())
+    gallery = open_similar(window, [photos[:3], photos[3:12]])
+    assert window._session.summary().reviewed == 0
+    # Every group starts a new row, and each photo is found where it is drawn.
+    second = gallery._starts[1]
+    assert gallery._corner(second)[0] == gallery._corner(0)[0]
+    assert gallery._corner(second)[1] > gallery._corner(second - 1)[1]
+    gallery._scroll("moveto", 1)
+    assert gallery._visible()[-1] == 11
+    gallery._scroll("moveto", 0)
+    assert gallery._visible()[0] == 0
+
+    group = gallery._groups[0]
+    press_header_button(gallery)
+    assert window._session.choice_of(group.photos[0]) is Choice.keep
+    assert all(window._session.choice_of(p) is Choice.reject for p in group.photos[1:])
+    assert not any(window._session._store.teaches(p.key) for p in group.photos[1:])
+    assert window._session.summary().reviewed == len(group.photos)
+    press_header_button(gallery)  # undo
+    assert window._session.summary().reviewed == 0
+
+
+def test_similar_shots_button_leaves_earlier_choices(window):
+    photos = list(window._session._photos.values())[:4]
+    gallery = open_similar(window, [photos])
+    click(gallery, 1, 3)  # keep this one too
+    kept = gallery._photos[1][0]
+    press_header_button(gallery)
+    assert window._session.choice_of(kept) is Choice.keep
+    assert window._session.summary().rejected == 2
