@@ -13,6 +13,7 @@ A desktop app that organizes photos and videos into date-based folders using EXI
 - Sort from a single source folder, or from a saved list of source folders
 - When different photos share a name and date, add (2), (3)... to the one from the lower source, ask, or skip it
 - Move or copy files
+- Dry run preview; double-click a file in it to open it in your default app
 - Handles files without date data (moves to `.unknown` folder or skips)
 - Customizable date format (e.g. `%Y/%m/%d` creates `2024/01/15/`)
 - Auto-saves settings between sessions

@@ -14,6 +14,7 @@ from ..models.processing_config import ProcessingConfig
 from ..models.same_name import NameConflict
 from ..services.log_service import LogService
 from ..services.processing_service import ProcessingService
+from ..utils.open_file import open_with_default_app
 from .name_conflict_window import NameConflictWindow
 
 logger = logging.getLogger(__name__)
@@ -74,6 +75,8 @@ class ProcessingController:
         self._redraw_id: str | None = None
         self._number_the_rest = False
         self._tree_nodes: dict[str, str] = {}  # path -> tree node id
+        self._tree_sources: dict[str, Path] = {}  # file node id -> source file
+        self._tree_view.bind("<Double-1>", self._on_tree_double_click)
 
     @property
     def is_processing(self) -> bool:
@@ -110,6 +113,7 @@ class ProcessingController:
 
         # Setup tree view
         self._tree_nodes.clear()
+        self._tree_sources.clear()
         for item in self._tree_view.get_children():
             self._tree_view.delete(item)
         self._tree_summary_label.configure(text="")
@@ -341,10 +345,10 @@ class ProcessingController:
 
         # Add to tree view if there's a destination
         if result.destination:
-            self._add_to_tree(result.destination)
+            self._add_to_tree(result.destination, result.source)
 
-    def _add_to_tree(self, dest: Path) -> None:
-        """Add a destination path to the tree view."""
+    def _add_to_tree(self, dest: Path, source: Path) -> None:
+        """Add a destination path to the tree view, remembering its source file."""
         output_dir = Path(self._get_output_dir())
         try:
             rel_path = dest.relative_to(output_dir)
@@ -367,7 +371,20 @@ class ProcessingController:
                     open=False,  # Start collapsed
                 )
                 self._tree_nodes[current_path] = node_id
+                if is_file:
+                    self._tree_sources[node_id] = source
             parent_id = self._tree_nodes[current_path]
+
+    def _on_tree_double_click(self, event: tk.Event) -> None:
+        """Open the double-clicked picture; folders keep their expand/collapse."""
+        source = self._tree_sources.get(self._tree_view.identify_row(event.y))
+        if source is None:
+            return
+        try:
+            open_with_default_app(source)
+        except OSError as e:
+            logger.error("Could not open %s: %s", source, e)
+            messagebox.showerror("Error", f"Could not open {source.name}.\n\n{e}")
 
     def _on_complete_dry(self, results: list[FileResult], stats) -> None:
         """Handle dry run completion."""
