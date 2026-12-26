@@ -9,7 +9,11 @@ from src.services.review.photo_features import FEATURE_COUNT, describe
 from src.utils.image_loader import PICTURE_EXTENSIONS, open_picture
 
 SAMPLES = Path(__file__).parents[2] / "fixtures" / "samples"
-PICTURES = [p for p in SAMPLES.iterdir() if p.suffix.lower().lstrip(".") in PICTURE_EXTENSIONS]
+# Only the first 128 KB of these are in the repository (see the samples README), so the
+# picture itself is missing.
+CUT_SHORT = {"Sony ILCE-7M4 (A7M4).HIF", "Sony ILCE-7M4 (A7M4).heif"}
+PICTURES = [p for p in SAMPLES.iterdir()
+            if p.suffix.lower().lstrip(".") in PICTURE_EXTENSIONS and p.name not in CUT_SHORT]
 
 
 @pytest.mark.parametrize("path", PICTURES, ids=lambda p: p.name)
@@ -17,6 +21,14 @@ def test_real_camera_files_are_described(path):
     row = describe(Photo(path.name, path, path.stat().st_size, 0))
     assert row.shape == (FEATURE_COUNT,)
     assert row[0] == 1
+    assert np.isfinite(row).all()
+
+
+@pytest.mark.parametrize("name", sorted(CUT_SHORT))
+def test_file_cut_short_still_gets_a_row(name):
+    path = SAMPLES / name
+    row = describe(Photo(name, path, path.stat().st_size, 0))
+    assert row[0] == 0
     assert np.isfinite(row).all()
 
 
