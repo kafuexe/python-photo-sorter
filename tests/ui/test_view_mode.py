@@ -70,6 +70,7 @@ def test_simple_view_keeps_and_describes_the_advanced_settings(open_app, tmp_pat
     (tmp_path / "config.json").write_text(json.dumps({
         "date_format": "%Y-%m", "selected_extensions": ["jpg"], "handle_unknown": False,
         "same_name": "skip", "source_mode": "multiple", "source_list": ["/a", "/b"],
+        "ignore_patterns": ["^IMG", "tmp"],
     }))
     app = open_app()
     app.update()
@@ -79,6 +80,7 @@ def test_simple_view_keeps_and_describes_the_advanced_settings(open_app, tmp_pat
     assert "File types: 1 of" in summary
     assert "Files without a date: stay in the source" in summary
     assert "Same name, different photo: Skip" in summary
+    assert "Ignore files: 2 patterns" in summary
     assert shown(app._sources._multiple)
     assert app._get_same_name() == "skip"
     assert app._sources.get_active() == ["/a", "/b"]

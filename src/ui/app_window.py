@@ -15,6 +15,7 @@ from ..handlers.registry import HandlerRegistry
 from .theme import (BG, BG_SURFACE, BG_INPUT, FG, FG_DIM, FG_HEADING,
                     ACCENT, ACCENT_HOVER, SUCCESS, BORDER)
 from .format_help_window import show_format_help
+from .ignore_window import show_ignore_window
 from .widgets.directory_entry import DirectoryEntry
 from .widgets.file_type_selector import FileTypeSelector
 from .widgets.source_selector import SourceSelector
@@ -165,7 +166,7 @@ class AppWindow(ctk.CTk):
                         text_color=FG).pack(anchor=tk.W, padx=12, pady=(10, 6))
 
         same_name_row = ctk.CTkFrame(opts_inner, fg_color="transparent")
-        same_name_row.pack(fill=tk.X, padx=12, pady=(0, 10))
+        same_name_row.pack(fill=tk.X, padx=12, pady=(0, 6))
         ctk.CTkLabel(same_name_row, text="Same name, different photo:",
                      text_color=FG).pack(side=tk.LEFT, padx=(0, 8))
         self._same_name = ctk.CTkSegmentedButton(
@@ -173,6 +174,16 @@ class AppWindow(ctk.CTk):
             fg_color=BG_INPUT, unselected_color=BG_INPUT, unselected_hover_color=BORDER,
             selected_color=ACCENT, selected_hover_color=ACCENT_HOVER, text_color=FG)
         self._same_name.pack(side=tk.LEFT)
+
+        ignore_row = ctk.CTkFrame(opts_inner, fg_color="transparent")
+        ignore_row.pack(fill=tk.X, padx=12, pady=(0, 10))
+        ctk.CTkButton(ignore_row, text="Ignore Files...", width=110,
+                      command=lambda: show_ignore_window(self, self._ignore_patterns,
+                                                         self._set_ignore_patterns),
+                      fg_color=BG_INPUT, hover_color=BORDER, text_color=FG,
+                      border_width=1, border_color=BORDER).pack(side=tk.LEFT, padx=(0, 8))
+        self._ignore_label = ctk.CTkLabel(ignore_row, text="", text_color=FG_DIM)
+        self._ignore_label.pack(side=tk.LEFT)
 
         # File types (right column)
         types_section = self._section(settings_frame, "File Types")
@@ -318,6 +329,7 @@ class AppWindow(ctk.CTk):
             get_format=self._format_var.get,
             get_unknown=self._unknown_var.get,
             get_same_name=self._get_same_name,
+            get_ignore_patterns=lambda: self._ignore_patterns,
             btn_move=self._btn_move,
             btn_copy=self._btn_copy,
             btn_dry_run=self._btn_dry_run,
@@ -339,12 +351,20 @@ class AppWindow(ctk.CTk):
             status_var=self._status_var,
             get_input_dirs=self._sources.get_active,
             get_extensions=self._file_types.get_selected,
+            get_ignore_patterns=lambda: self._ignore_patterns,
             is_processing=lambda: self._processor.is_processing,
         )
 
     def _get_same_name(self) -> str:
         label = self._same_name.get()
         return next(value for value, text in SAME_NAME_LABELS.items() if text == label)
+
+    def _set_ignore_patterns(self, patterns: list[str]) -> None:
+        self._ignore_patterns = patterns
+        count = len(patterns)
+        self._ignore_label.configure(
+            text=f"{count} pattern{'s' if count != 1 else ''}" if count else "No patterns")
+        self._counter.schedule()
 
     def _on_input_changed(self) -> None:
         self._counter.schedule()
@@ -373,6 +393,7 @@ class AppWindow(ctk.CTk):
             f"File types: {selected} of {total}",
             f"Files without a date: {unknown}",
             f"Same name, different photo: {self._same_name.get()}",
+            f"Ignore files: {self._ignore_label.cget('text')}",
         ]
 
     def fit_height(self) -> int:
@@ -417,6 +438,7 @@ class AppWindow(ctk.CTk):
         self._unknown_var.set(config.get("handle_unknown", True))
         same_name = config.get("same_name")
         self._same_name.set(SAME_NAME_LABELS.get(same_name, SAME_NAME_LABELS[NUMBER]))
+        self._set_ignore_patterns(config.get("ignore_patterns", []))
         self._advanced_var.set(config.get("advanced_view", False))
         self._show_view()
 
@@ -430,6 +452,7 @@ class AppWindow(ctk.CTk):
             "selected_extensions": self._file_types.get_selected(),
             "handle_unknown": self._unknown_var.get(),
             "same_name": self._get_same_name(),
+            "ignore_patterns": self._ignore_patterns,
             "advanced_view": self._advanced_var.get(),
         }
 

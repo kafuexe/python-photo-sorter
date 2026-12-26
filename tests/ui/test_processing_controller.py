@@ -54,6 +54,7 @@ def controller(window):
         get_format=lambda: "%Y",
         get_unknown=lambda: True,
         get_same_name=lambda: "skip",
+        get_ignore_patterns=lambda: [],
         **{name: MagicMock() for name in WIDGETS},
     )
 
