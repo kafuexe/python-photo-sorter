@@ -11,6 +11,7 @@ A desktop app that organizes photos and videos into date-based folders using EXI
   - Camera RAW: ARW, CR2, CR3, DCR, DNG, KDC, NEF, ORF, PEF, RAF, RW2, RWL, SRW, X3F
   - Videos: MP4, M4V, MOV, AVI, MKV, WMV, FLV, 3GP, 3G2, WebM, MTS, M2TS
 - Move or copy files
+- Dry run preview; double-click a file in it to open it in your default app
 - Handles files without date data (moves to `.unknown` folder or skips)
 - Customizable date format (e.g. `%Y/%m/%d` creates `2024/01/15/`)
 - Auto-saves settings between sessions
