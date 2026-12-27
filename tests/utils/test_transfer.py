@@ -3,11 +3,14 @@ import errno
 import os
 import re
 import stat
+import sys
+import threading
 from pathlib import Path
 
 import pytest
 
 from src.utils import transfer
+from src.utils.list_files import list_files
 from src.utils.transfer import CHUNK_SIZE, CopyCheckError, copy_file, move_file, move_over
 
 SAMPLES = Path(__file__).parents[1] / "fixtures" / "samples"
@@ -306,8 +309,105 @@ def test_a_copy_never_removes_its_source(source, dest, monkeypatch):
     assert source.read_bytes() == CONTENT
 
 
+# ── Files that another program has open ────────────────────────
+
+
+@pytest.fixture
+def waits(monkeypatch):
+    """Do not really wait, but collect how long it would have been."""
+    seconds = []
+    monkeypatch.setattr(transfer.time, "sleep", seconds.append)
+    return seconds
+
+
+def hold(monkeypatch, owner, name, times, code=32, only=lambda path: True):
+    """Make a step fail the first times, as Windows does while another program has the file."""
+    real = getattr(owner, name)
+    failures = []
+
+    def step(path, *args, **kwargs):
+        if only(Path(path)) and len(failures) < times:
+            error = PermissionError(errno.EACCES, "The file is in use")
+            error.winerror = code
+            failures.append(error)
+            raise error
+        return real(path, *args, **kwargs)
+    monkeypatch.setattr(owner, name, step)
+
+
+STEPS = [(os, "replace"), (transfer, "_size_and_checksum"), (transfer.shutil, "copystat")]
+
+
+@pytest.mark.parametrize("transfer_file", TRANSFERS)
+@pytest.mark.parametrize("owner, step", STEPS, ids=[name for _, name in STEPS])
+@pytest.mark.parametrize("code", [5, 32, 33])
+def test_a_copy_in_use_for_a_moment_still_arrives(source, dest, monkeypatch, waits,
+                                                  transfer_file, owner, step, code):
+    hold(monkeypatch, owner, step, times=3, code=code)
+    transfer_file(source, dest)
+    assert files(dest.parent) == {"photo.jpg": CONTENT}
+    assert len(waits) == 3
+
+
+def test_a_source_in_use_for_a_moment_is_still_removed(source, dest, monkeypatch, waits):
+    hold(monkeypatch, Path, "unlink", times=2, only=lambda path: path == source)
+    move_file(source, dest)
+    assert files(source.parent) == {}
+    assert files(dest.parent) == {"photo.jpg": CONTENT}
+
+
+@pytest.mark.parametrize("transfer_file", TRANSFERS)
+def test_a_copy_that_stays_in_use_is_reported_and_removed(source, dest, monkeypatch, waits,
+                                                          transfer_file):
+    dest.write_bytes(b"old")
+    hold(monkeypatch, os, "replace", times=1000)
+    hold(monkeypatch, Path, "unlink", times=2)  # free again a little later
+    with pytest.raises(PermissionError, match="in use"):
+        transfer_file(source, dest)
+    assert source.read_bytes() == CONTENT
+    assert files(dest.parent) == {"photo.jpg": b"old"}
+    assert sum(waits) < 5
+
+
+def test_the_reason_is_not_hidden_when_cleaning_up_fails_too(source, dest, monkeypatch, waits):
+    hold(monkeypatch, Path, "unlink", times=1000)
+    monkeypatch.setattr(os, "replace", lambda *_: (_ for _ in ()).throw(OSError("disk trouble")))
+    with pytest.raises(OSError, match="disk trouble"):
+        copy_file(source, dest)
+    assert source.read_bytes() == CONTENT
+
+
+def test_other_errors_are_not_tried_again(source, dest, monkeypatch, waits):
+    hold(monkeypatch, os, "replace", times=1, code=112)  # the disk is full
+    with pytest.raises(PermissionError):
+        copy_file(source, dest)
+    assert waits == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows locks open files")
+def test_a_file_that_is_really_open_elsewhere(source, dest, monkeypatch):
+    real = transfer._write_copy
+
+    def write_and_hold(original, partial, flush):
+        written = real(original, partial, flush)
+        reader = open(partial, "rb")
+        threading.Timer(0.5, reader.close).start()
+        return written
+    monkeypatch.setattr(transfer, "_write_copy", write_and_hold)
+    copy_file(source, dest)
+    assert files(dest.parent) == {"photo.jpg": CONTENT}
+
+
+def test_leftovers_are_never_listed(dest):
+    """Sorting, counting, reviewing and looking for empty files all use list_files."""
+    for name in ("photo.jpg", "clip.mp4"):
+        (dest.parent / (name + transfer.PARTIAL_SUFFIX)).write_bytes(b"")
+    assert list(list_files(dest.parent, {".jpg", ".mp4"})) == []
+    assert list(list_files(dest.parent, {".jpg", ".mp4"}, only_empty=True)) == []
+
+
 def test_no_other_code_moves_or_copies_files():
     src = Path(transfer.__file__).parents[1]
-    calls = re.compile(r"shutil\.(move|copy\w*)\(|os\.rename\(")
+    calls = re.compile(r"shutil\.(move|copy\w*)|os\.rename\b")
     users = {p.name for p in src.rglob("*.py") if calls.search(p.read_text(encoding="utf-8"))}
     assert users == {"transfer.py"}  # only for copystat
