@@ -1,4 +1,5 @@
 """The source picker in the real window. Skipped where there is no display."""
+import gc
 import json
 import time
 
@@ -38,6 +39,10 @@ def open_app(tmp_path):
     for app in windows:
         if app.children:
             app.destroy()
+    # A closed window cleaned up on a later test's worker thread would stall that thread.
+    app = None
+    windows.clear()
+    gc.collect()
 
 
 def wait_for(app, condition):

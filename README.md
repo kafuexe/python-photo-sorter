@@ -12,6 +12,7 @@ A desktop app that organizes photos and videos into date-based folders using EXI
   - Videos: MP4, M4V, MOV, AVI, MKV, WMV, FLV, 3GP, 3G2, WebM, MTS, M2TS
 - Sort from a single source folder, or from a saved list of source folders
 - When different photos share a name and date, add (2), (3)... to the one from the lower source, ask, or skip it
+- Simple view by default (folders, Dry Run, Move, Copy); the **Advanced** switch at the top right shows every setting. Settings changed there still apply in the simple view, which lists them
 - Move or copy files; every copy is checked against the original, and a move removes the original only after that check
 - Dry run preview; double-click a file in it to open it in your default app
 - Ignore files whose name or folder matches any of a list of regular expressions
@@ -44,7 +45,7 @@ python -m src
 
 ### Reviewing photos
 
-**Review Photos** shows the pictures in the output folder one at a time.
+**Review Photos**, in the advanced view, shows the pictures in the output folder one at a time.
 
 | Key | Action |
 |-----|--------|
@@ -154,7 +155,7 @@ Settings are stored in `config.json` (created automatically on first run). Each 
 
 ### Ignoring Files
 
-**Ignore Files...** in the options takes a list of regular expressions, one per row. A file that matches any of them is left where it is.
+**Ignore Files...**, in the advanced view, takes a list of regular expressions, one per row. A file that matches any of them is left where it is.
 
 - A pattern is looked for in the file name: `^IMG_` ignores names that start with `IMG_`, in any folder.
 - A pattern with a `/` is looked for in the path below the source folder: `thumbnails/` ignores everything in folders called `thumbnails`.

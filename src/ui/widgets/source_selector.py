@@ -29,11 +29,11 @@ class SourceSelector(ctk.CTkFrame):
 
         self.grid_columnconfigure(0, weight=1)
 
-        self._mode_switch = ctk.CTkSegmentedButton(
+        self.mode_switch = ctk.CTkSegmentedButton(
             self, values=list(_MODE_LABELS.values()), command=self._on_mode_clicked,
             fg_color=BG_INPUT, unselected_color=BG_INPUT, unselected_hover_color=BORDER,
             selected_color=ACCENT, selected_hover_color=ACCENT_HOVER, text_color=FG)
-        self._mode_switch.grid(row=0, column=0, sticky=tk.W, padx=(68, 0), pady=(0, 6))
+        self.mode_switch.grid(row=0, column=0, sticky=tk.W, padx=(68, 0), pady=(0, 6))
 
         self._single = DirectoryEntry(self, "Source:", on_change=self._notify)
         self._single.grid(row=1, column=0, sticky=tk.EW)
@@ -134,7 +134,7 @@ class SourceSelector(ctk.CTkFrame):
             self.add_folder(folder)
 
     def _show_mode(self) -> None:
-        self._mode_switch.set(_MODE_LABELS[self._mode])
+        self.mode_switch.set(_MODE_LABELS[self._mode])
         shown, hidden = self._single, self._multiple
         if self._mode == MULTIPLE:
             shown, hidden = hidden, shown

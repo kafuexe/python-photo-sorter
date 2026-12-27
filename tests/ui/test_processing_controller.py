@@ -26,6 +26,9 @@ class FakeWindow:
         self.pending[self._next_id] = (callback, args)
         return self._next_id
 
+    def fit_height(self):
+        pass
+
     def after_cancel(self, after_id):
         del self.pending[after_id]
 
