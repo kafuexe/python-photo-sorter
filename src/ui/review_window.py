@@ -19,7 +19,7 @@ from ..utils.format_utils import format_size
 from ..utils.image_loader import open_picture
 from .gallery_view import LARGE_SIDE, GalleryView
 from .graph_view import GraphView
-from .large_preview import LargePreview
+from .large_preview import LargePreview, open_folder
 from .theme import (ACCENT, BG, BG_INPUT, BG_SURFACE, BORDER, ERROR, FG, FG_DIM, FG_HEADING,
                     SUCCESS, WARN)
 
@@ -96,7 +96,13 @@ class ReviewWindow(ctk.CTkToplevel):
         self._canvas = tk.Canvas(self, bg=BG_SURFACE, highlightthickness=0)
         self._canvas.grid(row=2, column=0, sticky=tk.NSEW, padx=20)
 
-        self._name_label = ctk.CTkLabel(self, text="", text_color=FG)
+        name_font = ctk.CTkFont()
+        self._name_label = ctk.CTkLabel(self, text="", text_color=FG, font=name_font,
+                                        cursor="hand2")
+        self._name_label.bind("<Enter>", lambda _: name_font.configure(underline=True))
+        self._name_label.bind("<Leave>", lambda _: name_font.configure(underline=False))
+        self._name_label.bind("<Button-1>",
+                              lambda _: self._shown and open_folder(self._shown, self))
         self._name_label.grid(row=3, column=0, pady=(8, 0))
         self._hint_label = ctk.CTkLabel(self, text="", text_color=FG_DIM,
                                         font=ctk.CTkFont(size=12))
@@ -246,7 +252,7 @@ class ReviewWindow(ctk.CTkToplevel):
     def _enlarge(self, photo: Photo) -> None:
         if not self._busy:
             large = self._loader.submit(lambda: open_picture(photo.path, LARGE_SIDE)[0])
-            LargePreview(self, large, None, photo.key, self._session.choice_of(photo),
+            LargePreview(self, large, None, photo, self._session.choice_of(photo),
                          lambda choice: self._mark_in_graph(photo, choice))
 
     def _mark_in_graph(self, photo: Photo, choice: Choice | None) -> None:

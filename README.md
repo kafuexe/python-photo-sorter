@@ -62,6 +62,9 @@ The score uses how a photo looks, including how blurry it is, its metadata, and 
 blank, dark and blurry (as when taken in a pocket), screenshot, document, from a messaging app, camera photo, or other. One photo in four, at a random moment, is one that
 you are unlikely to reject, so that the app keeps learning about all kinds of photos.
 
+Click the path below a photo to open the folder it is in. This also works when a photo is shown
+large from the gallery or the graph.
+
 **Gallery** shows the photos without a choice side by side, likeliest rejects first. The filter at
 its top shows the rejected, kept or skipped photos instead. A left-click
 rejects a photo, a right-click keeps it, Ctrl and a right-click skip it, and the same click again takes the choice back. A

@@ -143,3 +143,19 @@ def test_graph_follows_a_removal(window):  # noqa: F811
         window._session.mark(photo, Choice.reject)
     window._delete()
     wait_for(window, lambda: not window._busy and len(graph._shown) == 35)
+
+
+def test_clicking_the_path_opens_the_folder_and_the_photo_still_closes(  # noqa: F811
+        window, monkeypatch):
+    opened = []
+    monkeypatch.setattr("src.ui.large_preview.open_with_default_app", opened.append)
+    window._name_label._label.event_generate("<Button-1>")  # below a photo, one by one
+    assert opened == [window._folder]
+
+    preview = open_preview(window, open_graph(window), 0)
+    wait_for(window, lambda: preview.bbox("path"))
+    left, top, right, bottom = preview.bbox("path")
+    preview.event_generate("<Button-1>", x=(left + right) // 2, y=(top + bottom) // 2)
+    assert opened == [window._folder] * 2 and preview.winfo_exists()
+    preview.event_generate("<Button-1>", x=preview.winfo_width() // 2, y=100)
+    assert len(opened) == 2 and not preview.winfo_exists()

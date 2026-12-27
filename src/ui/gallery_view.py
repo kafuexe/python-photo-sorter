@@ -552,4 +552,4 @@ class GalleryView(ctk.CTkFrame):
             return
         photo = self._photos[place][0]
         self._large = self._pool.submit(lambda: open_picture(photo.path, LARGE_SIDE)[0])
-        LargePreview(self.winfo_toplevel(), self._large, self._loaded_picture(photo), photo.key)
+        LargePreview(self.winfo_toplevel(), self._large, self._loaded_picture(photo), photo)
