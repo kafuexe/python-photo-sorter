@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageDraw
 
-from src.utils.same_photo import same_photo
+from src.utils.same_photo import adds_nothing
 
 SAMPLES = sorted((Path(__file__).parents[1] / "fixtures" / "samples").glob("*.jpg"))
 
@@ -24,17 +24,26 @@ def sample(request):
 
 @pytest.fixture
 def compare(tmp_path):
-    def run(first, second, suffix=".jpg"):
-        (tmp_path / "a.jpg").write_bytes(first)
-        (tmp_path / f"b{suffix}").write_bytes(second)
-        return same_photo(tmp_path / "a.jpg", tmp_path / f"b{suffix}")
+    def run(new, kept, suffix=".jpg"):
+        (tmp_path / "a.jpg").write_bytes(new)
+        (tmp_path / f"b{suffix}").write_bytes(kept)
+        return adds_nothing(tmp_path / "a.jpg", tmp_path / f"b{suffix}")
     return run
 
 
-@pytest.mark.parametrize("quality", [60, 87])
-def test_a_more_compressed_copy_without_metadata_is_the_same(compare, sample, quality):
+def test_only_a_copy_of_higher_quality_adds_something(compare, sample):
     with Image.open(sample) as image:
-        assert compare(sample.read_bytes(), jpeg(image, quality))
+        low, high = jpeg(image, 50), jpeg(image, 99)
+    assert compare(low, sample.read_bytes())
+    assert not compare(sample.read_bytes(), low)
+    assert not compare(high, low)
+
+
+def test_other_metadata_adds_nothing(compare, sample):
+    data = sample.read_bytes()
+    tagged = data[:2] + b"\xff\xfe\x00\x09comment" + data[2:]
+    assert compare(tagged, data)
+    assert compare(data, tagged)
 
 
 def test_a_small_change_in_one_place_is_another_photo(compare, sample):
@@ -44,13 +53,14 @@ def test_a_small_change_in_one_place_is_another_photo(compare, sample):
     box = (side, side, 3 * side, 2 * side)
     color = "black" if changed.crop(box).convert("L").getextrema()[1] > 127 else "white"
     ImageDraw.Draw(changed).rectangle(box, fill=color)
-    assert not compare(sample.read_bytes(), jpeg(changed))
+    assert compare(jpeg(image, 60), jpeg(image, 60))
+    assert not compare(jpeg(changed, 60), jpeg(image, 60))
 
 
 def test_another_size_is_not_the_same(compare, sample):
     with Image.open(sample) as image:
         smaller = image.convert("RGB").resize((image.width // 2, image.height // 2))
-    assert not compare(sample.read_bytes(), jpeg(smaller))
+    assert not compare(jpeg(smaller, 60), jpeg(image, 60))
 
 
 def test_real_photos_differ_from_each_other(compare):
