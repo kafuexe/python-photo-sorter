@@ -61,7 +61,7 @@ class AppWindow(ctk.CTk):
         base = Path(getattr(sys, '_MEIPASS', Path(__file__).parent))
         icon_path = base / "assets" / "logo.png"
         if icon_path.exists():
-            self.iconbitmap(default="")
+            self.iconbitmap()  # only tells customtkinter not to set its own icon
             icon = tk.PhotoImage(file=str(icon_path))
             self.iconphoto(True, icon)
             self._icon = icon  # prevent garbage collection
