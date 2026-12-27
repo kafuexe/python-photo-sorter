@@ -201,3 +201,23 @@ def test_an_empty_photo_is_not_sorted_to_a_new_place(library, sort):
     [result] = sort(b"")
     assert result.status.value == "skipped"
     assert library.files() == {}
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("already_empty_in_output", [True, False])
+@pytest.mark.parametrize("good_first", [True, False])
+def test_a_photo_that_is_good_in_one_backup_and_empty_in_another(
+        library, service, config, good_first, already_empty_in_output, dry_run):
+    if already_empty_in_output:
+        library.add(b"")
+    backups = [{f"{NAME}.jpg": GOOD}, {f"{NAME}.jpg": b""}]
+    results, stats = service.process(
+        config(*(backups if good_first else reversed(backups)), dry_run=dry_run))
+
+    good, empty = results if good_first else reversed(results)
+    assert good.destination == library.root / "2019" / f"{NAME}.jpg"
+    assert good.replaced_corrupted == already_empty_in_output
+    assert (empty.status.value, empty.destination) == ("skipped", None)
+    assert stats.still_empty == []  # so nothing is marked as having no good copy
+    if not dry_run:
+        assert library.files() == {f"2019/{NAME}.jpg": GOOD}
