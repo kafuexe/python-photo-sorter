@@ -58,10 +58,14 @@ class ProcessingService:
         on_total: Callable[[int], None] | None = None,
         cancel_event: threading.Event | None = None,
         on_conflict: Callable[[NameConflict], Path | None] | None = None,
+        on_listing: Callable[[int, int], None] = lambda _found, _source: None,
     ) -> tuple[list[FileResult], TimingStats]:
         """on_conflict is called when config.same_name is ASK. It returns where the
         photo should go, or None to leave it. A dry run never asks: it shows the
         numbered name instead.
+
+        on_listing is called while the files are being found, with how many there are so
+        far and the number of the source being listed, from 1.
         """
 
         stats = TimingStats()
@@ -70,7 +74,7 @@ class ProcessingService:
 
         def run_pipeline():
             file_paths, stats.find = timed(
-                lambda: self._find(config)
+                lambda: self._find(config, on_listing, cancel_event)
             )
 
             if on_total:
@@ -105,21 +109,31 @@ class ProcessingService:
     # Internal
     # ---------------------
 
-    def _find(self, config: ProcessingConfig) -> list[Path]:
+    def _find(self, config: ProcessingConfig, on_listing, cancel_event) -> list[Path]:
         """Every matching file once, in the order the folders are listed.
 
         The order decides who keeps a name, so a folder listed above the one that
         contains it still goes first.
         """
+        def is_cancelled() -> bool:
+            return cancel_event is not None and cancel_event.is_set()
+
         files = []
         searched: list[Path] = []
-        for folder in config.input_dirs:
+        for number, folder in enumerate(config.input_dirs, 1):
+            if is_cancelled():
+                break
+            before = len(files)
+            on_listing(before, number)
             root = folder.resolve()
             if any(root.is_relative_to(earlier) for earlier in searched):
                 continue
             nested = [earlier for earlier in searched if earlier.is_relative_to(root)]
-            for path in self._finder.find(folder, config.selected_extensions,
-                                          config.ignore_patterns):
+            found = self._finder.find(
+                folder, config.selected_extensions, config.ignore_patterns,
+                on_found=lambda count: on_listing(before + count, number),
+                is_cancelled=is_cancelled)
+            for path in found:
                 if nested:
                     location = root / path.relative_to(folder)
                     if any(location.is_relative_to(earlier) for earlier in nested):

@@ -34,7 +34,7 @@ class ProcessingController:
                  log_service: LogService,
                  get_input_dirs, get_output_dir, get_extensions,
                  get_format, get_unknown, get_same_name, get_ignore_patterns,
-                 get_replace_corrupted,
+                 get_replace_corrupted, on_start, on_finish,
                  btn_move: ctk.CTkButton, btn_copy: ctk.CTkButton,
                  btn_dry_run: ctk.CTkButton,
                  progress_frame: ctk.CTkFrame, progress_bar: ctk.CTkProgressBar,
@@ -54,6 +54,8 @@ class ProcessingController:
         self._get_same_name = get_same_name
         self._get_ignore_patterns = get_ignore_patterns
         self._get_replace_corrupted = get_replace_corrupted
+        self._on_start = on_start
+        self._on_finish = on_finish
         self._btn_move = btn_move
         self._btn_copy = btn_copy
         self._btn_dry_run = btn_dry_run
@@ -72,6 +74,8 @@ class ProcessingController:
         self._cancel_event = threading.Event()
         self._processed_count = 0
         self._total_count = 0
+        self._listing: tuple[int, int] = (0, 0)  # files found, number of the source
+        self._listing_id: str | None = None
         self._start_time: float = 0.0
         self._success_count = 0
         self._unknown_count = 0
@@ -111,8 +115,6 @@ class ProcessingController:
         self._error_count = 0
         self._start_time = time.perf_counter()
         self._progress_bar.set(0)
-        self._progress_label.configure(text="0/0")
-        self._timing_label.configure(text="0.0s elapsed")
         self._breakdown_label.configure(text="\u2713 0 sorted  \u2b21 0 unknown  \u2298 0 skipped  \u2717 0 errors")
         self._current_file_label.configure(text="")
         self._progress_frame.grid()
@@ -130,6 +132,7 @@ class ProcessingController:
 
         config = self._build_config("copy")
         config.dry_run = True
+        self._start_listing(config)
         threading.Thread(
             target=self._run_dry,
             args=(config,),
@@ -169,8 +172,6 @@ class ProcessingController:
         self._error_count = 0
         self._start_time = time.perf_counter()
         self._progress_bar.set(0)
-        self._progress_label.configure(text="0/0")
-        self._timing_label.configure(text="0.0s elapsed")
         self._breakdown_label.configure(text="\u2713 0 sorted  \u2b21 0 unknown  \u2298 0 skipped  \u2717 0 errors")
         self._current_file_label.configure(text="")
         self._progress_frame.grid()
@@ -179,6 +180,7 @@ class ProcessingController:
         logger.info("Starting %s operation", action)
 
         self._current_config = self._build_config(action)
+        self._start_listing(self._current_config)
         threading.Thread(
             target=self._run,
             args=(self._current_config,),
@@ -221,7 +223,40 @@ class ProcessingController:
             replace_corrupted=self._get_replace_corrupted(),
         )
 
+    def _start_listing(self, config: ProcessingConfig) -> None:
+        self._on_start()
+        self._listing = (0, 1)
+        self._source_count = len(config.input_dirs)
+        self._draw_listing()
+
+    def _draw_listing(self) -> None:
+        """Show how the search for files is going, until the total is known."""
+        found, source = self._listing
+        text = f"Listing files: {found:,} found"
+        if self._source_count > 1:
+            text += f" (source {source} of {self._source_count})"
+        self._progress_label.configure(text=text)
+        elapsed = time.perf_counter() - self._start_time
+        self._timing_label.configure(text=f"{elapsed:.1f}s elapsed")
+        self._listing_id = self._window.after(REDRAW_INTERVAL_MS, self._draw_listing)
+
+    def _stop_drawing_listing(self) -> None:
+        if self._listing_id is not None:
+            self._window.after_cancel(self._listing_id)
+            self._listing_id = None
+
+    def _on_listing(self, found: int, source: int) -> None:
+        """Called from the background thread, for every file. _draw_listing shows it."""
+        self._listing = (found, source)
+
     def _run(self, config: ProcessingConfig) -> None:
+        try:
+            self._run_files(config)
+        except Exception as e:
+            logger.exception("The run stopped")
+            self._window.after(0, self._on_failed, str(e))
+
+    def _run_files(self, config: ProcessingConfig) -> None:
         try:
             log_path = self._log_service.begin(config)
         except Exception as e:
@@ -244,6 +279,7 @@ class ProcessingController:
             on_progress=on_progress,
             on_total=on_total,
             on_conflict=self._ask_name,
+            on_listing=self._on_listing,
         )
 
         if log_path is not None:
@@ -277,6 +313,13 @@ class ProcessingController:
 
     def _run_dry(self, config: ProcessingConfig) -> None:
         """Run dry run processing in background thread."""
+        try:
+            self._preview_files(config)
+        except Exception as e:
+            logger.exception("The dry run stopped")
+            self._window.after(0, self._on_failed, str(e))
+
+    def _preview_files(self, config: ProcessingConfig) -> None:
         def on_progress(result: FileResult) -> None:
             self._window.after(0, self._on_progress_dry, result)
 
@@ -288,11 +331,13 @@ class ProcessingController:
             on_progress=on_progress,
             on_total=on_total,
             cancel_event=self._cancel_event,
+            on_listing=self._on_listing,
         )
 
         self._window.after(0, self._on_complete_dry, results, stats)
 
     def _on_total(self, total: int) -> None:
+        self._stop_drawing_listing()
         self._total_count = total
         self._progress_label.configure(text=f"0/{total}")
 
@@ -400,9 +445,10 @@ class ProcessingController:
             logger.error("Could not open %s: %s", source, e)
             messagebox.showerror("Error", f"Could not open {source.name}.\n\n{e}")
 
-    def _on_complete_dry(self, results: list[FileResult], stats) -> None:
-        """Handle dry run completion."""
+    def _finish(self) -> None:
+        """Bring the window back to how it was before the run."""
         self._cancel_redraw()
+        self._stop_drawing_listing()
         self._processing = False
         self._dry_run_active = False
         self._btn_move.configure(state=tk.NORMAL)
@@ -410,6 +456,17 @@ class ProcessingController:
         self._btn_dry_run.configure(text="Dry Run", state=tk.NORMAL)
         self._progress_frame.grid_remove()
         self._window.fit_height()
+        self._on_finish()
+
+    def _on_failed(self, reason: str) -> None:
+        """Say why a run stopped before its end, instead of seeming to go on forever."""
+        self._finish()
+        self._status_var.set(f"Stopped by a problem: {reason}")
+        messagebox.showerror("Error", f"The run stopped before the end.\n\n{reason}")
+
+    def _on_complete_dry(self, results: list[FileResult], stats) -> None:
+        """Handle dry run completion."""
+        self._finish()
 
         success = sum(1 for r in results if r.status == FileStatus.success)
         unknown = sum(1 for r in results if r.status == FileStatus.unknown)
@@ -430,13 +487,7 @@ class ProcessingController:
         logger.info("Dry run complete: %s", summary)
 
     def _on_complete(self, results: list[FileResult], stats, log_path) -> None:
-        self._cancel_redraw()
-        self._processing = False
-        self._btn_move.configure(state=tk.NORMAL)
-        self._btn_copy.configure(state=tk.NORMAL)
-        self._btn_dry_run.configure(state=tk.NORMAL)
-        self._progress_frame.grid_remove()
-        self._window.fit_height()
+        self._finish()
 
         success = sum(1 for r in results if r.status == FileStatus.success)
         unknown = sum(1 for r in results if r.status == FileStatus.unknown)

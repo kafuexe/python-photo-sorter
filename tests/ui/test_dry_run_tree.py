@@ -46,6 +46,7 @@ def controller(root, tree, source, tmp_path):
         get_extensions=lambda: [".jpg"], get_format=lambda: "%Y", get_unknown=lambda: True,
         get_same_name=lambda: "skip",
         get_ignore_patterns=lambda: [], get_replace_corrupted=lambda: False,
+        on_start=lambda: None, on_finish=lambda: None,
         tree_view=tree, **{name: MagicMock() for name in WIDGETS},
     )
     controller._on_progress_dry(

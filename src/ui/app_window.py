@@ -350,6 +350,8 @@ class AppWindow(ctk.CTk):
             get_same_name=self._get_same_name,
             get_ignore_patterns=lambda: self._ignore_patterns,
             get_replace_corrupted=self._replace_corrupted_var.get,
+            on_start=lambda: self._counter.pause(),
+            on_finish=lambda: self._counter.resume(),
             btn_move=self._btn_move,
             btn_copy=self._btn_copy,
             btn_dry_run=self._btn_dry_run,
