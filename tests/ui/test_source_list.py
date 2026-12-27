@@ -31,7 +31,7 @@ def open_app(tmp_path):
         registry.register(WhatsAppHandler())
         service = ProcessingService(FileFinder(), MetadataExtractor(registry),
                                     DestinationResolver(), FileExecutor())
-        app = AppWindow(ConfigService(tmp_path / "config.json"), service, registry)
+        app = AppWindow(ConfigService(tmp_path / "config.json"), service, registry, FileFinder())
         windows.append(app)
         return app
 

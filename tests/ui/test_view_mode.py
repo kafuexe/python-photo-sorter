@@ -22,6 +22,7 @@ def test_starts_simple_with_the_main_buttons(open_app):
     app.update()
     assert not shown(app._file_types)
     assert not shown(app._sources.mode_switch)
+    assert not shown(app._btn_review)
     assert shown(app._summary_label)
     for button in (app._btn_dry_run, app._btn_move, app._btn_copy):
         assert shown(button)
@@ -34,6 +35,7 @@ def test_switching_shows_and_hides_the_settings(open_app):
     switch(app, True)
     assert shown(app._file_types)
     assert shown(app._sources.mode_switch)
+    assert shown(app._btn_review)
     assert not shown(app._summary_label)
     assert app.fit_height() > simple_height
 

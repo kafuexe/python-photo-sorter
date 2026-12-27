@@ -3,7 +3,7 @@ import math
 import sys
 import tkinter as tk
 from datetime import datetime
-from tkinter import ttk
+from tkinter import messagebox, ttk
 import customtkinter as ctk
 from pathlib import Path
 
@@ -12,6 +12,7 @@ from ..services.config_service import ConfigService
 from ..services.log_service import LogService
 from ..services.processing_service import ProcessingService
 from ..handlers.registry import HandlerRegistry
+from ..steps.file_finder import BaseFileFinder
 from .theme import (BG, BG_SURFACE, BG_INPUT, FG, FG_DIM, FG_HEADING,
                     ACCENT, ACCENT_HOVER, SUCCESS, BORDER)
 from .format_help_window import show_format_help
@@ -21,6 +22,7 @@ from .widgets.file_type_selector import FileTypeSelector
 from .widgets.source_selector import SourceSelector
 from .file_counter import FileCounter
 from .processing_controller import ProcessingController
+from .review_window import ReviewWindow
 from .view_mode import ViewMode
 
 logger = logging.getLogger(__name__)
@@ -39,7 +41,8 @@ class AppWindow(ctk.CTk):
     def __init__(self,
                  config_service: ConfigService,
                  processing_service: ProcessingService,
-                 registry: HandlerRegistry):
+                 registry: HandlerRegistry,
+                 file_finder: BaseFileFinder):
         super().__init__(fg_color=BG)
 
         self._config_service = config_service
@@ -47,6 +50,8 @@ class AppWindow(ctk.CTk):
         self._log_service = LogService()
         self._registry = registry
         self._smallest_height: int | None = None  # as of the last fit_height()
+        self._file_finder = file_finder
+        self._review: ReviewWindow | None = None
 
         self.title("Photo Sorter")
         self.protocol("WM_DELETE_WINDOW", self._on_closing)
@@ -298,6 +303,14 @@ class AppWindow(ctk.CTk):
                                           width=100)
         self._btn_dry_run.pack(side=tk.RIGHT, padx=(0, 8))
 
+        self._btn_review = ctk.CTkButton(action_frame, text="Review Photos",
+                                         command=self._open_review,
+                                         fg_color=BG_SURFACE, hover_color=BORDER,
+                                         text_color=FG, border_width=1, border_color=BORDER,
+                                         width=120)
+        self._btn_review.pack(side=tk.LEFT)
+        self._view.advanced_only(self._btn_review)
+
         # ── Status bar ──
         status_frame = ctk.CTkFrame(self, fg_color=BG_SURFACE, corner_radius=0)
         status_frame.grid(row=6, column=0, sticky=tk.EW + tk.S, padx=0, pady=(12, 0))
@@ -423,6 +436,21 @@ class AppWindow(ctk.CTk):
         else:
             self._processor.start_dry_run()
 
+    def _open_review(self) -> None:
+        """Review the photos in the output folder, in a window of their own."""
+        if self._review and self._review.winfo_exists():
+            self._review.lift()
+            self._review.focus_force()
+            return
+        folder = self._output_dir.get()
+        if not folder or not Path(folder).is_dir():
+            messagebox.showerror("Error", "Select an output directory that exists.")
+            return
+        if self._processor.is_processing:
+            messagebox.showwarning("Warning", "Processing is still running.")
+            return
+        self._review = ReviewWindow(self, Path(folder), self._file_finder)
+
     # ── Config persistence ─────────────────────────────────────
 
     def _load_config(self) -> None:
@@ -475,10 +503,10 @@ class AppWindow(ctk.CTk):
     # ── Lifecycle ──────────────────────────────────────────────
 
     def _on_closing(self) -> None:
-        from tkinter import messagebox
-
         if self._processor.is_processing:
             messagebox.showwarning("Warning", "Processing is still running.")
+            return
+        if self._review and self._review.winfo_exists() and not self._review.close():
             return
         self._save_config()
         self.destroy()
