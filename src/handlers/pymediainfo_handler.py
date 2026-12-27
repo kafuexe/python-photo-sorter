@@ -16,6 +16,8 @@ _DATE_FIELDS = (
     "recorded_date",  # AVI, MKV; may be a date alone
     "mastered_date",  # AVI (Canon)
 )
+# What an empty (zero) timestamp reads as: MP4 and MOV count from 1904, others from 1970.
+_EMPTY_DATES = ("1970-01-01", "1904-01-01")
 
 
 class PyMediaInfoHandler(BaseHandler):
@@ -78,7 +80,7 @@ class PyMediaInfoHandler(BaseHandler):
 
     @staticmethod
     def _parse_date(date_str: str) -> datetime | None:
-        """Parse a MediaInfo date into local time.
+        """Parse a MediaInfo date into local time, or None if it is empty or unreadable.
 
         MediaInfo marks UTC dates with "UTC" before or after the value, or "Z".
         A date with an offset such as "+0900" (Apple) is already the local time
@@ -87,6 +89,8 @@ class PyMediaInfoHandler(BaseHandler):
         text = date_str.strip()
         is_utc = text.startswith("UTC ") or text.endswith((" UTC", "Z"))
         text = text.removeprefix("UTC ").strip()[:19].replace("T", " ")
+        if text.startswith(_EMPTY_DATES):
+            return None
 
         for date_format in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
             try:
