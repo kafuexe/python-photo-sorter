@@ -2,7 +2,6 @@
 
 import logging
 import random
-import shutil
 import threading
 import zlib
 from collections import deque
@@ -17,6 +16,7 @@ from ...models.review import (Accuracy, Choice, Photo, PictureType, ReviewSummar
                               SimilarShots)
 from ...steps.file_finder import BaseFileFinder
 from ...utils.image_loader import PICTURE_EXTENSIONS
+from ...utils.transfer import move_file
 from ..processing_service import default_read_workers
 from .feature_cache import FeatureCache
 from .photo_features import COMPARED_COUNT, METADATA, describe, picture_type
@@ -387,7 +387,7 @@ class ReviewSession:
                 dest = (target / photo.key).with_stem(f"{photo.path.stem} ({number})")
                 number += 1
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(photo.path), str(dest))
+            move_file(photo.path, dest)
             return dest.relative_to(folder).as_posix() if dest.is_relative_to(folder) else None
 
         return self._remove("moved", move, on_progress)

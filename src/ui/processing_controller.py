@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 # Drawing the progress takes longer than reading a photo, so it is not done per file.
 REDRAW_INTERVAL_MS = 100
 
+MAX_FAILURES_SHOWN = 5
+
 
 class ProcessingController:
     """Handles validation, threaded processing, progress updates, and completion."""
@@ -32,6 +34,7 @@ class ProcessingController:
                  log_service: LogService,
                  get_input_dirs, get_output_dir, get_extensions,
                  get_format, get_unknown, get_same_name, get_ignore_patterns,
+                 get_replace_corrupted,
                  btn_move: ctk.CTkButton, btn_copy: ctk.CTkButton,
                  btn_dry_run: ctk.CTkButton,
                  progress_frame: ctk.CTkFrame, progress_bar: ctk.CTkProgressBar,
@@ -50,6 +53,7 @@ class ProcessingController:
         self._get_unknown = get_unknown
         self._get_same_name = get_same_name
         self._get_ignore_patterns = get_ignore_patterns
+        self._get_replace_corrupted = get_replace_corrupted
         self._btn_move = btn_move
         self._btn_copy = btn_copy
         self._btn_dry_run = btn_dry_run
@@ -170,6 +174,7 @@ class ProcessingController:
         self._breakdown_label.configure(text="\u2713 0 sorted  \u2b21 0 unknown  \u2298 0 skipped  \u2717 0 errors")
         self._current_file_label.configure(text="")
         self._progress_frame.grid()
+        self._window.fit_height()
         self._number_the_rest = False
         logger.info("Starting %s operation", action)
 
@@ -197,7 +202,7 @@ class ProcessingController:
         try:
             IgnoreRules(self._get_ignore_patterns())
         except ValueError as e:
-            messagebox.showerror("Error", f"Fix or remove this ignore pattern first.\n\n{e}")
+            messagebox.showerror("Error", f"Fix or remove this ignore pattern first, under Ignore Files in the Advanced view.\n\n{e}")
             return False
         return True
 
@@ -213,6 +218,7 @@ class ProcessingController:
             handle_unknown=self._get_unknown(),
             same_name=self._get_same_name(),
             ignore_patterns=self._get_ignore_patterns(),
+            replace_corrupted=self._get_replace_corrupted(),
         )
 
     def _run(self, config: ProcessingConfig) -> None:
@@ -353,9 +359,9 @@ class ProcessingController:
 
         # Add to tree view if there's a destination
         if result.destination:
-            self._add_to_tree(result.destination, result.source)
+            self._add_to_tree(result.destination, result.source, result.replaced_corrupted)
 
-    def _add_to_tree(self, dest: Path, source: Path) -> None:
+    def _add_to_tree(self, dest: Path, source: Path, replaces: bool = False) -> None:
         """Add a destination path to the tree view, remembering its source file."""
         output_dir = Path(self._get_output_dir())
         try:
@@ -375,7 +381,7 @@ class ProcessingController:
                 node_id = self._tree_view.insert(
                     parent_id,
                     "end",
-                    text=part,
+                    text=f"{part}  (replaces a corrupted file)" if is_file and replaces else part,
                     open=False,  # Start collapsed
                 )
                 self._tree_nodes[current_path] = node_id
@@ -403,6 +409,7 @@ class ProcessingController:
         self._btn_copy.configure(state=tk.NORMAL)
         self._btn_dry_run.configure(text="Dry Run", state=tk.NORMAL)
         self._progress_frame.grid_remove()
+        self._window.fit_height()
 
         success = sum(1 for r in results if r.status == FileStatus.success)
         unknown = sum(1 for r in results if r.status == FileStatus.unknown)
@@ -410,6 +417,9 @@ class ProcessingController:
         errors = sum(1 for r in results if r.status == FileStatus.error)
 
         summary = f"Would sort {success} files, {unknown} unknown, {skipped} skipped, {errors} errors"
+        replaced = sum(1 for r in results if r.replaced_corrupted)
+        if replaced:
+            summary += f", {replaced} replacing corrupted files"
         self._tree_summary_label.configure(text=summary)
 
         if self._cancel_event.is_set():
@@ -426,6 +436,7 @@ class ProcessingController:
         self._btn_copy.configure(state=tk.NORMAL)
         self._btn_dry_run.configure(state=tk.NORMAL)
         self._progress_frame.grid_remove()
+        self._window.fit_height()
 
         success = sum(1 for r in results if r.status == FileStatus.success)
         unknown = sum(1 for r in results if r.status == FileStatus.unknown)
@@ -433,10 +444,24 @@ class ProcessingController:
         errors = sum(1 for r in results if r.status == FileStatus.error)
 
         summary = f"Done! {success} sorted, {unknown} unknown, {skipped} skipped, {errors} errors. ({stats.total:.1f}s)"
+        replaced = sum(1 for r in results if r.replaced_corrupted)
+        if replaced:
+            summary += f" Replaced {replaced} corrupted files."
         self._status_var.set(summary)
         logger.info(summary)
 
         if log_path is not None:
             summary += f"\n\nLog saved to:\n{log_path}"
 
-        messagebox.showinfo("Complete", summary)
+        failures = [r for r in results if r.status == FileStatus.error]
+        if failures:
+            messagebox.showwarning("Some files failed", f"{summary}\n\n{self._describe_failures(failures)}")
+        else:
+            messagebox.showinfo("Complete", summary)
+
+    @staticmethod
+    def _describe_failures(failures: list[FileResult]) -> str:
+        lines = [f"{r.source}\n    {r.error}" for r in failures[:MAX_FAILURES_SHOWN]]
+        if len(failures) > MAX_FAILURES_SHOWN:
+            lines.append(f"...and {len(failures) - MAX_FAILURES_SHOWN} more, listed in the log.")
+        return "These files were not sorted correctly:\n" + "\n".join(lines)

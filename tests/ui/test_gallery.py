@@ -165,9 +165,9 @@ def test_middle_click_enlarges_until_the_next_click(window, selecting, button):
     preview = open_preview(window)
     wait_for(window, lambda: preview._loading.done() and preview.winfo_width() > 100)
     assert preview.winfo_width() == window.winfo_width()
-    # What is under the pointer where the photos are is the preview, not the gallery.
-    x, y = window.winfo_rootx() + 200, window.winfo_rooty() + 300
-    assert window.winfo_containing(x, y) is preview
+    # The preview is on top of the gallery: Tk lists children from bottom to top. Asking what
+    # is at a point on the screen would also find windows of other programs.
+    assert window.winfo_children()[-1] is preview
 
     preview.event_generate(f"<Button-{button}>", x=200, y=300)
     window.update()

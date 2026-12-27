@@ -14,10 +14,13 @@ from ..steps.file_finder import BaseFileFinder
 from ..steps.metadata_extractor import BaseMetadataExtractor
 from ..steps.destination_resolver import BaseDestinationResolver
 from ..steps.file_executor import BaseFileExecutor
+from ..utils.corrupted import is_blank, is_corrupted
 from ..utils.file_names import numbered_names, same_content
 from ..utils.timing import timed, TimingStats
 
 logger = logging.getLogger(__name__)
+
+CORRUPTED_FOLDER_NAME = ".corrupted"
 
 
 def default_read_workers() -> int:
@@ -171,7 +174,7 @@ class ProcessingService:
                 lambda: self._resolver.resolve(file_path, metadata, config)
             )
 
-            (status, final_dest), t_execute = timed(
+            (status, final_dest, replaced), t_execute = timed(
                 lambda: self._execute(file_path, destination, metadata, config, claimed_dests,
                                       on_conflict)
             )
@@ -179,6 +182,7 @@ class ProcessingService:
             result.metadata = metadata
             result.destination = final_dest
             result.status = status
+            result.replaced_corrupted = replaced
 
             stats.extract += t_wait
             stats.resolve += t_resolve
@@ -193,38 +197,60 @@ class ProcessingService:
         return result
 
     def _execute(self, file_path, destination, metadata, config, claimed_dests, on_conflict):
-        if destination is not None and config.same_name != SKIP:
-            destination = self._settle_name(file_path, destination, config, claimed_dests,
-                                            on_conflict)
+        """Returns the status, the destination and whether a corrupted file was replaced."""
+        replaces = False
+        if destination is not None and (config.same_name != SKIP or config.replace_corrupted):
+            destination, replaces = self._settle_name(file_path, destination, config, claimed_dests,
+                                                      on_conflict)
         if destination is None:
-            return FileStatus.skipped, None
+            return FileStatus.skipped, None, False
 
         if config.dry_run:
             key = os.path.normcase(destination)
-            if destination.exists() or key in claimed_dests:
-                return FileStatus.skipped, None
-
+            if not replaces and (destination.exists() or key in claimed_dests):
+                return FileStatus.skipped, None, False
             claimed_dests[key] = file_path
-            status = FileStatus.unknown if (not metadata.get("date") and config.handle_unknown) else FileStatus.success
-            return status, destination
-
-        if not self._executor.execute(file_path, destination, config.action):
-            return FileStatus.skipped, None
+        elif replaces:
+            self._executor.replace(file_path, destination, config.action,
+                                   self._set_aside_path(destination, config))
+        elif not self._executor.execute(file_path, destination, config.action):
+            return FileStatus.skipped, None, False
 
         if not metadata.get("date") and config.handle_unknown:
-            return FileStatus.unknown, destination
+            return FileStatus.unknown, destination, replaces
 
-        return FileStatus.success, destination
+        return FileStatus.success, destination, replaces
 
-    def _settle_name(self, file_path, destination, config, claimed_dests, on_conflict) -> Path | None:
-        """Pick a free destination, or None when the same photo is already there."""
+    def _settle_name(self, file_path, destination, config, claimed_dests,
+                     on_conflict) -> tuple[Path | None, bool]:
+        """Pick a destination, and say whether it holds a corrupted file to replace.
+
+        The destination is None when the photo should stay in its source folder.
+        """
         for candidate in numbered_names(destination):
-            holder = candidate if candidate.exists() else claimed_dests.get(os.path.normcase(candidate))
+            claimed_by = claimed_dests.get(os.path.normcase(candidate))
+            holder = claimed_by or (candidate if candidate.exists() else None)
             if holder is None:
                 break
             if same_content(file_path, holder):
-                return None
+                return None, False
+            if (config.replace_corrupted and not claimed_by and candidate.is_file()
+                    and is_corrupted(candidate) and not is_corrupted(file_path)):
+                return candidate, True
+            if config.same_name == SKIP:
+                return None, False
 
         if candidate == destination or config.same_name != ASK or config.dry_run or not on_conflict:
-            return candidate
-        return on_conflict(NameConflict(file_path, destination, candidate))
+            return candidate, False
+        return on_conflict(NameConflict(file_path, destination, candidate)), False
+
+    @staticmethod
+    def _set_aside_path(corrupted: Path, config) -> Path | None:
+        """Where to keep a corrupted file, or None if there is nothing in it to keep.
+
+        One that still holds some data may be a different photo with the same name.
+        """
+        if is_blank(corrupted):
+            return None
+        kept = config.output_dir / CORRUPTED_FOLDER_NAME / corrupted.relative_to(config.output_dir)
+        return next(path for path in numbered_names(kept) if not path.exists())

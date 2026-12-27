@@ -16,7 +16,7 @@ def make_controller(tmp_path, patterns):
         window=FakeWindow(), processing_service=MagicMock(), log_service=MagicMock(),
         get_input_dirs=lambda: [str(tmp_path)], get_output_dir=lambda: "out",
         get_extensions=lambda: ["jpg"], get_format=lambda: "%Y", get_unknown=lambda: True,
-        get_same_name=lambda: "skip", get_ignore_patterns=lambda: patterns,
+        get_same_name=lambda: "skip", get_ignore_patterns=lambda: patterns, get_replace_corrupted=lambda: False,
         **{name: MagicMock() for name in WIDGETS},
     )
 

@@ -6,6 +6,7 @@ import pytest
 from src.models.review import Choice
 from src.services.review.review_session import ReviewSession
 from src.steps import FileFinder
+from src.utils import transfer
 
 
 def open_session(folder):
@@ -148,6 +149,70 @@ def test_move_never_overwrites(library, tmp_path_factory):
 
     assert existing.read_text() == "mine"
     assert existing.with_stem(f"{existing.stem} (1)").exists()
+
+
+def test_moved_photos_are_unchanged(library, tmp_path_factory):
+    target = tmp_path_factory.mktemp("target")
+    session = open_session(library)
+    choose_by_name(session, 60)
+    rejected = {photo.key: photo.path.read_bytes() for photo in session.rejected_photos()}
+
+    session.move_rejected(target)
+
+    moved = {p.relative_to(target).as_posix(): p.read_bytes() for p in target.rglob("*.*")}
+    assert moved == rejected
+    assert not any((library / key).exists() for key in rejected)
+
+
+@pytest.mark.parametrize("inside", [True, False], ids=["inside the folder", "elsewhere"])
+def test_a_photo_whose_copy_is_bad_stays_rejected_and_in_place(library, tmp_path_factory, monkeypatch, inside):
+    target = library / "rejects" if inside else tmp_path_factory.mktemp("target")
+    session = open_session(library)
+    choose_by_name(session, 60)
+    bad = session.rejected_photos()[3]
+    content = bad.path.read_bytes()
+    write = transfer._write_copy
+
+    def damage_one(source, partial, flush):
+        written = write(source, partial, flush)
+        if source == bad.path:
+            partial.write_bytes(b"")
+        return written
+
+    with monkeypatch.context() as patch:
+        patch.setattr(transfer, "_write_copy", damage_one)
+        done, problems = session.move_rejected(target)
+
+    assert done == 23
+    assert len(problems) == 1
+    assert problems[0].startswith(bad.key) and "did not match" in problems[0]
+    assert bad.path.read_bytes() == content
+    assert len(list(target.rglob("*.*"))) == 23
+    assert [photo.key for photo in session.rejected_photos()] == [bad.key]
+
+    assert session.move_rejected(target) == (1, [])
+    assert (target / bad.key).read_bytes() == content
+    assert not bad.path.exists()
+
+
+def test_a_photo_that_cannot_be_removed_is_not_left_in_both_places(library, tmp_path_factory, monkeypatch):
+    target = tmp_path_factory.mktemp("target")
+    session = open_session(library)
+    photo = session.current
+    session.choose(Choice.reject)
+    remove = transfer._remove
+
+    def in_use(path):
+        if path == photo.path:
+            raise PermissionError("in use")
+        remove(path)
+    monkeypatch.setattr(transfer, "_remove", in_use)
+
+    done, problems = session.move_rejected(target)
+
+    assert done == 0 and "in use" in problems[0]
+    assert photo.path.exists()
+    assert list(target.rglob("*.*")) == []
 
 
 def test_moving_into_the_reviewed_folder_itself_is_refused(library):
