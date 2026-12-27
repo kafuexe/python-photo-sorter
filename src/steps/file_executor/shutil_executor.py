@@ -1,8 +1,8 @@
 import logging
-import os
-import shutil
 from pathlib import Path
 
+from ...utils.file_names import same_content
+from ...utils.transfer import copy_file, move_file, move_over
 from .base import BaseFileExecutor
 
 logger = logging.getLogger(__name__)
@@ -18,47 +18,28 @@ class FileExecutor(BaseFileExecutor):
 
         dest.parent.mkdir(parents=True, exist_ok=True)
 
-        self._transfer(source, dest, action)
+        if action == "move":
+            move_file(source, dest)
+        else:
+            copy_file(source, dest)
 
         logger.debug("%s: %s -> %s", action.capitalize(), source, dest)
         return True
 
     def replace(self, source: Path, dest: Path, action: str, set_aside: Path | None) -> None:
-        if set_aside is None:
-            self._transfer(source, dest, action)
-        else:
+        if set_aside is not None:
             set_aside.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(dest, set_aside)
-            try:
-                self._transfer(source, dest, action)
-            except BaseException:
-                if not dest.exists():
-                    os.replace(set_aside, dest)
-                raise
+            copy_file(dest, set_aside)
 
-        logger.debug("Replaced corrupted %s with %s", dest, source)
-
-    @staticmethod
-    def _transfer(source: Path, dest: Path, action: str) -> None:
-        """Put source at dest, so that dest never holds a partly written file.
-
-        Copying straight to dest would leave an empty or cut-off photo there when the
-        disk fills up or the source cannot be read.
-        """
-        if action == "move":
-            try:
-                os.replace(source, dest)
-                return
-            except OSError:
-                pass  # another drive: copy, then delete the source
-
-        partial = dest.with_name(dest.name + ".part")
         try:
-            shutil.copy2(source, partial)
-            os.replace(partial, dest)
+            if action == "move":
+                move_over(source, dest)
+            else:
+                copy_file(source, dest)
         except BaseException:
-            partial.unlink(missing_ok=True)
+            # dest still holds the damaged file unless the good copy got there.
+            if set_aside is not None and same_content(dest, set_aside):
+                set_aside.unlink()
             raise
 
-        if action == "move":
-            source.unlink()
+        logger.debug("Replaced corrupted %s with %s", dest, source)

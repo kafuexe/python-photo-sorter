@@ -1,11 +1,9 @@
-import errno
-import os
-import shutil
 from pathlib import Path
 
 import pytest
 
 from src.steps.file_executor import FileExecutor, BaseFileExecutor
+from src.utils import transfer
 
 
 @pytest.fixture
@@ -103,44 +101,59 @@ class TestFileExecutorEdgeCases:
         assert executor.execute(src, dest, "copy") is False
 
 
-class TestFileExecutorFailures:
+class TestFileExecutorChecks:
     @pytest.mark.parametrize("action", ["copy", "move"])
-    def test_a_failed_copy_leaves_no_partial_file(self, executor, source_file, tmp_path, monkeypatch, action):
-        """Such as when the disk fills up. A move copies when the drives differ."""
-        def fill_disk(_source, dest):
-            Path(dest).write_bytes(b"")
-            raise OSError(errno.ENOSPC, "No space left on device")
-
-        real_replace = os.replace
-
-        def other_drive(source, dest):
-            if Path(source).suffix != ".part":
-                raise OSError(errno.EXDEV, "Invalid cross-device link")
-            real_replace(source, dest)
-
-        monkeypatch.setattr(shutil, "copy2", fill_disk)
-        monkeypatch.setattr(os, "replace", other_drive)
+    def test_a_copy_that_fails_its_check_is_not_left_in_place(self, executor, source_file, tmp_path,
+                                                             monkeypatch, action):
+        monkeypatch.setattr(transfer, "_size_and_checksum", lambda _: (0, 0))
         src = source_file()
         dest = tmp_path / "out" / "photo.jpg"
 
-        with pytest.raises(OSError, match="No space left"):
+        with pytest.raises(transfer.CopyCheckError):
             executor.execute(src, dest, action)
         assert list(dest.parent.iterdir()) == []
         assert src.read_bytes() == b"image data"
 
-    def test_moves_to_another_drive(self, executor, source_file, tmp_path, monkeypatch):
-        real_replace = os.replace
+    @pytest.mark.parametrize("action, source_survives", [("copy", True), ("move", False)])
+    def test_replacing_keeps_the_old_file_aside(self, executor, source_file, tmp_path, action, source_survives):
+        src, dest, aside = source_file(), tmp_path / "old.jpg", tmp_path / "aside" / "old.jpg"
+        dest.write_bytes(b"damaged")
 
-        def other_drive(source, dest):
-            if Path(source).suffix != ".part":
-                raise OSError(errno.EXDEV, "Invalid cross-device link")
-            real_replace(source, dest)
-
-        monkeypatch.setattr(os, "replace", other_drive)
-        src = source_file()
-        dest = tmp_path / "out" / "photo.jpg"
-
-        assert executor.execute(src, dest, "move") is True
+        executor.replace(src, dest, action, aside)
         assert dest.read_bytes() == b"image data"
-        assert list(dest.parent.iterdir()) == [dest]
-        assert not src.exists()
+        assert aside.read_bytes() == b"damaged"
+        assert src.exists() == source_survives
+
+    @pytest.mark.parametrize("action", ["copy", "move"])
+    @pytest.mark.parametrize("failing_check", [1, 2], ids=["setting aside", "replacing"])
+    def test_a_failed_replacement_changes_nothing(self, executor, source_file, tmp_path, monkeypatch,
+                                                  action, failing_check):
+        real = transfer._size_and_checksum
+        checks = []
+
+        def check(path):
+            checks.append(path)
+            return (0, 0) if len(checks) == failing_check else real(path)
+        monkeypatch.setattr(transfer, "_size_and_checksum", check)
+        src, dest, aside = source_file(), tmp_path / "old.jpg", tmp_path / "aside" / "old.jpg"
+        dest.write_bytes(b"damaged")
+
+        with pytest.raises(transfer.CopyCheckError):
+            executor.replace(src, dest, action, aside)
+        assert src.read_bytes() == b"image data"
+        assert dest.read_bytes() == b"damaged"
+        assert list(aside.parent.iterdir()) == []
+
+    def test_the_damaged_file_is_kept_when_the_source_cannot_be_removed(self, executor, source_file,
+                                                                       tmp_path, monkeypatch):
+        src, dest, aside = source_file(), tmp_path / "old.jpg", tmp_path / "aside" / "old.jpg"
+        dest.write_bytes(b"damaged")
+
+        def in_use(_path):
+            raise PermissionError("in use")
+        monkeypatch.setattr(transfer, "_remove", in_use)
+
+        with pytest.raises(PermissionError):
+            executor.replace(src, dest, "move", aside)
+        assert src.read_bytes() == dest.read_bytes() == b"image data"
+        assert aside.read_bytes() == b"damaged"

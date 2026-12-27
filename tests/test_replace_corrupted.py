@@ -145,9 +145,9 @@ def test_a_dry_run_shows_what_a_real_run_does(library, sort, same_name):
     assert [r.replaced_corrupted for r in real] == [True, False, False]
 
 
-def test_a_failed_copy_puts_the_damaged_file_back(library, sort):
+def test_a_failed_copy_leaves_the_damaged_file(library, sort):
     library.add(CUT_OFF)
-    with patch("shutil.copy2", side_effect=OSError("disk full")):
+    with patch("src.utils.transfer._write_copy", side_effect=OSError("disk full")):
         [result] = sort(GOOD)
     assert result.status.value == "error"
     assert not result.replaced_corrupted

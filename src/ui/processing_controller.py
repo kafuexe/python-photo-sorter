@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 # Drawing the progress takes longer than reading a photo, so it is not done per file.
 REDRAW_INTERVAL_MS = 100
 
+MAX_FAILURES_SHOWN = 5
+
 
 class ProcessingController:
     """Handles validation, threaded processing, progress updates, and completion."""
@@ -448,4 +450,15 @@ class ProcessingController:
         if log_path is not None:
             summary += f"\n\nLog saved to:\n{log_path}"
 
-        messagebox.showinfo("Complete", summary)
+        failures = [r for r in results if r.status == FileStatus.error]
+        if failures:
+            messagebox.showwarning("Some files failed", f"{summary}\n\n{self._describe_failures(failures)}")
+        else:
+            messagebox.showinfo("Complete", summary)
+
+    @staticmethod
+    def _describe_failures(failures: list[FileResult]) -> str:
+        lines = [f"{r.source}\n    {r.error}" for r in failures[:MAX_FAILURES_SHOWN]]
+        if len(failures) > MAX_FAILURES_SHOWN:
+            lines.append(f"...and {len(failures) - MAX_FAILURES_SHOWN} more, listed in the log.")
+        return "These files were not sorted correctly:\n" + "\n".join(lines)
