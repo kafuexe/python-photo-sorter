@@ -1,6 +1,7 @@
 """Copies are checked, and a move removes the original only after its copy passed."""
 import errno
 import os
+import re
 import stat
 from pathlib import Path
 
@@ -303,3 +304,10 @@ def test_a_copy_never_removes_its_source(source, dest, monkeypatch):
     monkeypatch.setattr(transfer, "_remove", lambda path: pytest.fail(f"removed {path}"))
     copy_file(source, dest)
     assert source.read_bytes() == CONTENT
+
+
+def test_no_other_code_moves_or_copies_files():
+    src = Path(transfer.__file__).parents[1]
+    calls = re.compile(r"shutil\.(move|copy\w*)\(|os\.rename\(")
+    users = {p.name for p in src.rglob("*.py") if calls.search(p.read_text(encoding="utf-8"))}
+    assert users == {"transfer.py"}  # only for copystat
