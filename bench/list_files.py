@@ -4,10 +4,11 @@ Each way runs twice, in turn, since the system remembers folders it has just lis
 A way that takes longer than SECONDS (60 when left out) is stopped.
 """
 import os
+import queue
 import sys
 import threading
 import time
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from src.utils.list_files import list_files
@@ -43,14 +44,18 @@ def with_threads(count):
         return folders, files
 
     def run(root, is_late):
+        done = queue.SimpleQueue()
         with ThreadPoolExecutor(count) as pool:
-            waiting = {pool.submit(list_one, str(root))}
+            def submit(folder):
+                pool.submit(lambda: done.put(list_one(folder)))
+            submit(str(root))
+            waiting = 1
             while waiting and not is_late():
-                done, waiting = wait(waiting, return_when=FIRST_COMPLETED)
-                for future in done:
-                    folders, files = future.result()
-                    waiting |= {pool.submit(list_one, folder) for folder in folders}
-                    yield from files
+                folders, files = done.get()
+                waiting += len(folders) - 1
+                for folder in folders:
+                    submit(folder)
+                yield from files
             pool.shutdown(cancel_futures=True)
     return run
 
