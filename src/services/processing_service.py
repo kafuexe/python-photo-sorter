@@ -17,8 +17,8 @@ from ..steps.destination_resolver import BaseDestinationResolver
 from ..steps.file_executor import BaseFileExecutor
 from ..utils.corrupted import is_blank, is_corrupted
 from ..utils.file_names import looks_same, numbered_names, same_content
-from ..utils.jpeg import same_picture
 from ..utils.list_files import list_files
+from ..utils.same_photo import same_photo
 from ..utils.timing import timed, TimingStats
 
 logger = logging.getLogger(__name__)
@@ -280,12 +280,12 @@ class ProcessingService:
             holder = claimed_by or (candidate if candidate.exists() else None)
             if holder is None:
                 break
-            if same(file_path, holder) or same_picture(file_path, holder):
+            if same(file_path, holder):
                 return None, False
             if (config.replace_corrupted and not claimed_by and candidate.is_file()
                     and is_corrupted(candidate) and not is_corrupted(file_path)):
                 return candidate, True
-            if config.same_name == SKIP:
+            if config.same_name == SKIP or same_photo(file_path, holder):
                 return None, False
 
         if candidate == destination or config.same_name != ASK or config.dry_run or not on_conflict:

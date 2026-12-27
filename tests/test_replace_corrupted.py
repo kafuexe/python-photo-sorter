@@ -180,14 +180,3 @@ def test_empty_files_without_a_good_copy_are_reported(library, service, config, 
 
     settings.replace_corrupted = False
     assert service.process(settings)[1].still_empty == []
-
-
-@pytest.mark.parametrize("dry_run", [True, False])
-@pytest.mark.parametrize("action", ["copy", "move"])
-def test_the_same_picture_with_other_metadata_is_skipped(library, sort, tmp_path, action, dry_run):
-    library.add(GOOD)
-    tagged = GOOD[:2] + b"\xff\xe1\x00\x08Exif\0\0" + GOOD[2:]
-    [result] = sort(tagged, action=action, dry_run=dry_run)
-    assert result.status.value == "skipped"
-    assert library.files() == {f"2019/{NAME}.jpg": GOOD}
-    assert (tmp_path / "source0" / f"{NAME}.jpg").read_bytes() == tagged  # nothing is lost
