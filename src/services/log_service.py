@@ -89,6 +89,12 @@ class LogService:
         self._writeln("")
 
         if stats is not None:
+            if stats.still_empty:
+                self._writeln("=== Empty files in the output without a good copy in the sources ===")
+                for path in stats.still_empty:
+                    self._writeln(f"  {path}")
+                self._writeln("")
+
             self._writeln("=== Timing ===")
             self._writeln(stats.summary())
             self._writeln("")

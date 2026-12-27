@@ -1,5 +1,8 @@
 """Different photos that share a name and date."""
+import io
+
 import pytest
+from PIL import Image
 
 from src.handlers.registry import HandlerRegistry
 from src.handlers.whatsapp_handler import WhatsAppHandler
@@ -109,3 +112,45 @@ def test_ask_answered_with_nothing_leaves_the_photo(add, run, tmp_path):
     run(first, second, same_name="ask", action="move", on_conflict=lambda _: None)
     assert sorted_photos(tmp_path) == {f"{NAME}.jpg": b"one"}
     assert (second / f"{NAME}.jpg").read_bytes() == b"two"
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_difference_in_the_middle_is_never_lost_in_a_real_run(add, run, tmp_path, dry_run):
+    content = bytes(range(256)) * 2000
+    middle = len(content) // 2
+    changed = content[:middle] + b"changed" + content[middle + 7:]
+    results = run(add("a", content), add("b", changed), dry_run=dry_run)
+    if not dry_run:
+        assert sorted_photos(tmp_path) == {f"{NAME}.jpg": content, f"{NAME} (2).jpg": changed}
+    assert len(results) == 2
+
+
+@pytest.fixture
+def two_qualities():
+    """One photo as the camera saved it, and more compressed."""
+    picture = Image.linear_gradient("L").resize((640, 480))
+    saved = []
+    for quality in (96, 60):
+        data = io.BytesIO()
+        picture.convert("RGB").save(data, "JPEG", quality=quality)
+        saved.append(data.getvalue())
+    return saved
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("action", ["copy", "move"])
+@pytest.mark.parametrize("same_name", ["number", "ask"])
+def test_the_same_photo_in_another_quality_is_skipped(add, run, tmp_path, two_qualities, action,
+                                                      same_name, dry_run):
+    better, sorted_one = two_qualities
+    assert better != sorted_one
+    out = tmp_path / "out" / "2024" / f"{NAME}.jpg"
+    out.parent.mkdir(parents=True)
+    out.write_bytes(sorted_one)
+    source = add("a", better)
+
+    [result] = run(source, action=action, same_name=same_name, dry_run=dry_run,
+                   on_conflict=lambda _: pytest.fail("asked"))
+    assert result.status.value == "skipped"
+    assert sorted_photos(tmp_path) == {f"{NAME}.jpg": sorted_one}
+    assert (source / f"{NAME}.jpg").read_bytes() == better  # nothing is lost

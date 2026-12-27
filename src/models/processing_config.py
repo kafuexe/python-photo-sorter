@@ -17,6 +17,7 @@ class ProcessingConfig:
     input_dirs: list[Path] = None  # every source folder; defaults to just input_dir
     same_name: str = SKIP  # see same_name.py
     ignore_patterns: list[str] = None
+    folder_counts: dict[str, int] = None  # folders in each source at the last scan
     replace_corrupted: bool = False  # put a good copy in place of a corrupted sorted file
 
     def __post_init__(self):
@@ -24,6 +25,8 @@ class ProcessingConfig:
             self.selected_extensions = []
         if self.ignore_patterns is None:
             self.ignore_patterns = []
+        if self.folder_counts is None:
+            self.folder_counts = {}
         self.input_dir = Path(self.input_dir)
         self.output_dir = Path(self.output_dir)
         self.input_dirs = [Path(d) for d in self.input_dirs or [self.input_dir]]

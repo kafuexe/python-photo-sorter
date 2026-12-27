@@ -22,6 +22,7 @@ DEFAULTS = {
     "same_name": NUMBER,
     "ignore_patterns": [],
     "replace_corrupted": False,
+    "folder_counts": {},
 }
 
 

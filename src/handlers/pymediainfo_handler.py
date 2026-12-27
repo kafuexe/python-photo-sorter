@@ -56,7 +56,8 @@ class PyMediaInfoHandler(BaseHandler):
         try:
             from pymediainfo import MediaInfo
 
-            media_info = MediaInfo.parse(str(file_path))
+            # 0 reads only the headers, which hold the dates.
+            media_info = MediaInfo.parse(str(file_path), parse_speed=0)
 
             for track in media_info.tracks:
                 if track.track_type != "General":

@@ -8,7 +8,7 @@ from tkinter import ttk
 
 from src.models.file_result import FileResult, FileStatus
 from src.ui import processing_controller
-from src.ui.processing_controller import ProcessingController
+from src.ui.processing_controller import REPLACES_TAG, STILL_EMPTY_TAG, ProcessingController
 
 WIDGETS = ("btn_move", "btn_copy", "btn_dry_run", "progress_frame", "progress_bar",
            "progress_label", "timing_label", "breakdown_label", "current_file_label",
@@ -46,6 +46,7 @@ def controller(root, tree, source, tmp_path):
         get_extensions=lambda: [".jpg"], get_format=lambda: "%Y", get_unknown=lambda: True,
         get_same_name=lambda: "skip",
         get_ignore_patterns=lambda: [], get_replace_corrupted=lambda: False,
+        on_start=lambda: None, on_finish=lambda: None,
         tree_view=tree, **{name: MagicMock() for name in WIDGETS},
     )
     controller._on_progress_dry(
@@ -102,3 +103,40 @@ def test_failure_to_open_is_shown(controller, tree, source, monkeypatch):
     assert len(shown) == 1
     assert source.name in shown[0]
     assert "no app for this format" in shown[0]
+
+
+def rows(tree, parent=""):
+    """Every row with its tags, by name."""
+    found = {}
+    for item in tree.get_children(parent):
+        found[tree.item(item, "text")] = set(tree.item(item, "tags"))
+        found.update(rows(tree, item))
+    return found
+
+
+def test_photos_and_videos_are_told_apart(controller, tree, tmp_path):
+    for name in ("b.MP4", "c.heic", "d.mov"):
+        controller._add_to_tree(tmp_path / "out" / "2024" / name, tmp_path / name)
+
+    assert rows(tree) == {"2024": set(), "a.jpg": {"photo"}, "b.MP4": {"video"},
+                          "c.heic": {"photo"}, "d.mov": {"video"}}
+
+
+def test_a_replacement_and_its_folders_are_marked(controller, tree, tmp_path):
+    controller._add_to_tree(tmp_path / "out" / "2024" / "b.jpg", tmp_path / "b.jpg", REPLACES_TAG)
+    controller._add_to_tree(tmp_path / "out" / "2025" / "c.jpg", tmp_path / "c.jpg")
+
+    marked = {name for name, tags in rows(tree).items() if "replaces" in tags}
+    assert marked == {"2024", "b.jpg  (replaces a corrupted file)"}
+
+
+def test_empty_files_without_a_good_copy_are_listed(controller, tree, tmp_path):
+    controller._add_to_tree(tmp_path / "out" / "2024" / "b.jpg", tmp_path / "b.jpg", REPLACES_TAG)
+    for folder in ("2024", "2025"):
+        path = tmp_path / "out" / folder / "c.jpg"
+        controller._add_to_tree(path, path, STILL_EMPTY_TAG)
+
+    found = rows(tree)
+    assert found["c.jpg  (empty, no good copy found)"] == {"photo", STILL_EMPTY_TAG}
+    assert found["2024"] == {REPLACES_TAG}  # a replacement shows over an empty file
+    assert found["2025"] == {STILL_EMPTY_TAG}

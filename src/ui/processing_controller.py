@@ -12,11 +12,14 @@ import customtkinter as ctk
 from ..models.file_result import FileResult, FileStatus
 from ..models.processing_config import ProcessingConfig
 from ..models.same_name import NameConflict
+from ..models.scan_progress import ScanProgress
 from ..services.log_service import LogService
 from ..services.processing_service import ProcessingService
+from ..utils.format_utils import format_duration
 from ..utils.ignore_rules import IgnoreRules
 from ..utils.open_file import open_with_default_app
 from .name_conflict_window import NameConflictWindow
+from .widgets.file_type_selector import VIDEO_EXTENSIONS
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +27,14 @@ logger = logging.getLogger(__name__)
 REDRAW_INTERVAL_MS = 100
 
 MAX_FAILURES_SHOWN = 5
+
+# How a row in the dry run list looks. The window gives each its icon or color.
+PHOTO_TAG = "photo"
+VIDEO_TAG = "video"
+REPLACES_TAG = "replaces"
+STILL_EMPTY_TAG = "still empty"
+
+NOTES = {REPLACES_TAG: "replaces a corrupted file", STILL_EMPTY_TAG: "empty, no good copy found"}
 
 
 class ProcessingController:
@@ -34,7 +45,7 @@ class ProcessingController:
                  log_service: LogService,
                  get_input_dirs, get_output_dir, get_extensions,
                  get_format, get_unknown, get_same_name, get_ignore_patterns,
-                 get_replace_corrupted,
+                 get_replace_corrupted, on_start, on_finish,
                  btn_move: ctk.CTkButton, btn_copy: ctk.CTkButton,
                  btn_dry_run: ctk.CTkButton,
                  progress_frame: ctk.CTkFrame, progress_bar: ctk.CTkProgressBar,
@@ -54,6 +65,8 @@ class ProcessingController:
         self._get_same_name = get_same_name
         self._get_ignore_patterns = get_ignore_patterns
         self._get_replace_corrupted = get_replace_corrupted
+        self._on_start = on_start
+        self._on_finish = on_finish
         self._btn_move = btn_move
         self._btn_copy = btn_copy
         self._btn_dry_run = btn_dry_run
@@ -70,8 +83,12 @@ class ProcessingController:
         self._processing = False
         self._dry_run_active = False
         self._cancel_event = threading.Event()
+        self._on_stopped = None  # what to do instead of showing the results
         self._processed_count = 0
         self._total_count = 0
+        self.folder_counts: dict[str, int] = {}  # in each source, to estimate the next scan
+        self._scan = ScanProgress()
+        self._scan_id: str | None = None
         self._start_time: float = 0.0
         self._success_count = 0
         self._unknown_count = 0
@@ -111,8 +128,6 @@ class ProcessingController:
         self._error_count = 0
         self._start_time = time.perf_counter()
         self._progress_bar.set(0)
-        self._progress_label.configure(text="0/0")
-        self._timing_label.configure(text="0.0s elapsed")
         self._breakdown_label.configure(text="\u2713 0 sorted  \u2b21 0 unknown  \u2298 0 skipped  \u2717 0 errors")
         self._current_file_label.configure(text="")
         self._progress_frame.grid()
@@ -130,6 +145,7 @@ class ProcessingController:
 
         config = self._build_config("copy")
         config.dry_run = True
+        self._start_scan(config)
         threading.Thread(
             target=self._run_dry,
             args=(config,),
@@ -140,6 +156,16 @@ class ProcessingController:
         """Stop the current dry run."""
         if self._dry_run_active:
             self._cancel_event.set()
+
+    def stop(self, then) -> None:
+        """End the run after the file it is on, then call then() instead of showing results."""
+        self._on_stopped = then
+        self._cancel_event.set()
+        self._status_var.set("Finishing the current file, then closing...")
+
+    @property
+    def is_stopping(self) -> bool:
+        return self._on_stopped is not None
 
     def start(self, action: str) -> None:
         if self._processing:
@@ -156,6 +182,7 @@ class ProcessingController:
             return
 
         self._processing = True
+        self._cancel_event.clear()
         self._btn_move.configure(state=tk.DISABLED)
         self._btn_copy.configure(state=tk.DISABLED)
         self._btn_dry_run.configure(state=tk.DISABLED)
@@ -169,8 +196,6 @@ class ProcessingController:
         self._error_count = 0
         self._start_time = time.perf_counter()
         self._progress_bar.set(0)
-        self._progress_label.configure(text="0/0")
-        self._timing_label.configure(text="0.0s elapsed")
         self._breakdown_label.configure(text="\u2713 0 sorted  \u2b21 0 unknown  \u2298 0 skipped  \u2717 0 errors")
         self._current_file_label.configure(text="")
         self._progress_frame.grid()
@@ -179,6 +204,7 @@ class ProcessingController:
         logger.info("Starting %s operation", action)
 
         self._current_config = self._build_config(action)
+        self._start_scan(self._current_config)
         threading.Thread(
             target=self._run,
             args=(self._current_config,),
@@ -219,9 +245,49 @@ class ProcessingController:
             same_name=self._get_same_name(),
             ignore_patterns=self._get_ignore_patterns(),
             replace_corrupted=self._get_replace_corrupted(),
+            folder_counts=self.folder_counts,
         )
 
+    def _start_scan(self, config: ProcessingConfig) -> None:
+        self._on_start()
+        self._scan = ScanProgress()
+        self._source_count = len(config.input_dirs)
+        self._draw_scan()
+
+    def _draw_scan(self) -> None:
+        """Show how the search for files is going, until the total is known."""
+        scan = self._scan
+        self._progress_bar.set(scan.fraction)
+        text = f"Scanning: {scan.files:,} files found in {scan.folders:,} folders"
+        if self._source_count > 1:
+            text += f" (source {scan.source} of {self._source_count})"
+        self._progress_label.configure(text=text)
+
+        elapsed = time.perf_counter() - self._start_time
+        text = f"{format_duration(elapsed)} elapsed"
+        left = scan.seconds_left(elapsed)
+        if left is not None and elapsed >= 1:  # the first moments say little
+            text += f" \u2014 about {format_duration(left)} left to scan"
+        self._timing_label.configure(text=text)
+        self._scan_id = self._window.after(REDRAW_INTERVAL_MS, self._draw_scan)
+
+    def _stop_drawing_scan(self) -> None:
+        if self._scan_id is not None:
+            self._window.after_cancel(self._scan_id)
+            self._scan_id = None
+
+    def _on_scan(self, progress: ScanProgress) -> None:
+        """Called from the background thread, after every folder. _draw_scan shows it."""
+        self._scan = progress
+
     def _run(self, config: ProcessingConfig) -> None:
+        try:
+            self._run_files(config)
+        except Exception as e:
+            logger.exception("The run stopped")
+            self._window.after(0, self._on_failed, str(e))
+
+    def _run_files(self, config: ProcessingConfig) -> None:
         try:
             log_path = self._log_service.begin(config)
         except Exception as e:
@@ -244,6 +310,8 @@ class ProcessingController:
             on_progress=on_progress,
             on_total=on_total,
             on_conflict=self._ask_name,
+            cancel_event=self._cancel_event,
+            on_scan=self._on_scan,
         )
 
         if log_path is not None:
@@ -277,6 +345,13 @@ class ProcessingController:
 
     def _run_dry(self, config: ProcessingConfig) -> None:
         """Run dry run processing in background thread."""
+        try:
+            self._preview_files(config)
+        except Exception as e:
+            logger.exception("The dry run stopped")
+            self._window.after(0, self._on_failed, str(e))
+
+    def _preview_files(self, config: ProcessingConfig) -> None:
         def on_progress(result: FileResult) -> None:
             self._window.after(0, self._on_progress_dry, result)
 
@@ -288,11 +363,14 @@ class ProcessingController:
             on_progress=on_progress,
             on_total=on_total,
             cancel_event=self._cancel_event,
+            on_scan=self._on_scan,
         )
 
         self._window.after(0, self._on_complete_dry, results, stats)
 
     def _on_total(self, total: int) -> None:
+        self._stop_drawing_scan()
+        self._progress_bar.set(0)
         self._total_count = total
         self._progress_label.configure(text=f"0/{total}")
 
@@ -334,7 +412,7 @@ class ProcessingController:
         remaining = self._total_count - self._processed_count
         eta = (elapsed / self._processed_count) * remaining if self._processed_count > 0 else 0.0
         self._timing_label.configure(
-            text=f"{elapsed:.1f}s elapsed \u2014 ~{eta:.1f}s remaining \u2014 {throughput:.1f} files/sec"
+            text=f"{format_duration(elapsed)} elapsed \u2014 about {format_duration(eta)} remaining \u2014 {throughput:.1f} files/sec"
         )
 
         # Status breakdown
@@ -359,10 +437,14 @@ class ProcessingController:
 
         # Add to tree view if there's a destination
         if result.destination:
-            self._add_to_tree(result.destination, result.source, result.replaced_corrupted)
+            self._add_to_tree(result.destination, result.source,
+                              REPLACES_TAG if result.replaced_corrupted else None)
 
-    def _add_to_tree(self, dest: Path, source: Path, replaces: bool = False) -> None:
-        """Add a destination path to the tree view, remembering its source file."""
+    def _add_to_tree(self, dest: Path, source: Path, mark: str | None = None) -> None:
+        """Add a destination path to the tree view, remembering its source file.
+
+        mark is one of NOTES. The folders get its color too, as they start collapsed.
+        """
         output_dir = Path(self._get_output_dir())
         try:
             rel_path = dest.relative_to(output_dir)
@@ -378,16 +460,29 @@ class ProcessingController:
             current_path = "/".join(parts[: i + 1])
             if current_path not in self._tree_nodes:
                 is_file = i == len(parts) - 1
+                tags = []
+                if is_file:
+                    is_video = dest.suffix[1:].lower() in VIDEO_EXTENSIONS
+                    tags.append(VIDEO_TAG if is_video else PHOTO_TAG)
                 node_id = self._tree_view.insert(
                     parent_id,
                     "end",
-                    text=f"{part}  (replaces a corrupted file)" if is_file and replaces else part,
+                    text=f"{part}  ({NOTES[mark]})" if is_file and mark else part,
                     open=False,  # Start collapsed
+                    tags=tags,
                 )
                 self._tree_nodes[current_path] = node_id
                 if is_file:
                     self._tree_sources[node_id] = source
             parent_id = self._tree_nodes[current_path]
+            if mark:
+                self._mark(parent_id, mark, is_folder=i < len(parts) - 1)
+
+    def _mark(self, row: str, mark: str, is_folder: bool) -> None:
+        tags = self._tree_view.item(row, "tags")
+        if is_folder and any(tag in NOTES for tag in tags):
+            return  # the first mark stays: a replacement shows over an empty file
+        self._tree_view.item(row, tags=(*tags, mark))
 
     def _on_tree_double_click(self, event: tk.Event) -> None:
         """Open the double-clicked picture; folders keep their expand/collapse."""
@@ -400,9 +495,10 @@ class ProcessingController:
             logger.error("Could not open %s: %s", source, e)
             messagebox.showerror("Error", f"Could not open {source.name}.\n\n{e}")
 
-    def _on_complete_dry(self, results: list[FileResult], stats) -> None:
-        """Handle dry run completion."""
+    def _finish(self) -> None:
+        """Bring the window back to how it was before the run."""
         self._cancel_redraw()
+        self._stop_drawing_scan()
         self._processing = False
         self._dry_run_active = False
         self._btn_move.configure(state=tk.NORMAL)
@@ -410,6 +506,24 @@ class ProcessingController:
         self._btn_dry_run.configure(text="Dry Run", state=tk.NORMAL)
         self._progress_frame.grid_remove()
         self._window.fit_height()
+        self._on_finish()
+
+    def _on_failed(self, reason: str) -> None:
+        """Say why a run stopped before its end, instead of seeming to go on forever."""
+        self._finish()
+        if self.is_stopping:
+            self._on_stopped()
+            return
+        self._status_var.set(f"Stopped by a problem: {reason}")
+        messagebox.showerror("Error", f"The run stopped before the end.\n\n{reason}")
+
+    def _on_complete_dry(self, results: list[FileResult], stats) -> None:
+        """Handle dry run completion."""
+        self._finish()
+        self.folder_counts = {**self.folder_counts, **stats.folder_counts}
+        if self.is_stopping:
+            self._on_stopped()
+            return
 
         success = sum(1 for r in results if r.status == FileStatus.success)
         unknown = sum(1 for r in results if r.status == FileStatus.unknown)
@@ -420,6 +534,10 @@ class ProcessingController:
         replaced = sum(1 for r in results if r.replaced_corrupted)
         if replaced:
             summary += f", {replaced} replacing corrupted files"
+        if stats.still_empty:
+            summary += f", {len(stats.still_empty)} empty files without a good copy"
+            for path in stats.still_empty:
+                self._add_to_tree(path, path, STILL_EMPTY_TAG)
         self._tree_summary_label.configure(text=summary)
 
         if self._cancel_event.is_set():
@@ -430,23 +548,23 @@ class ProcessingController:
         logger.info("Dry run complete: %s", summary)
 
     def _on_complete(self, results: list[FileResult], stats, log_path) -> None:
-        self._cancel_redraw()
-        self._processing = False
-        self._btn_move.configure(state=tk.NORMAL)
-        self._btn_copy.configure(state=tk.NORMAL)
-        self._btn_dry_run.configure(state=tk.NORMAL)
-        self._progress_frame.grid_remove()
-        self._window.fit_height()
+        self._finish()
+        self.folder_counts = {**self.folder_counts, **stats.folder_counts}
+        if self.is_stopping:
+            self._on_stopped()
+            return
 
         success = sum(1 for r in results if r.status == FileStatus.success)
         unknown = sum(1 for r in results if r.status == FileStatus.unknown)
         skipped = sum(1 for r in results if r.status == FileStatus.skipped)
         errors = sum(1 for r in results if r.status == FileStatus.error)
 
-        summary = f"Done! {success} sorted, {unknown} unknown, {skipped} skipped, {errors} errors. ({stats.total:.1f}s)"
+        summary = f"Done! {success} sorted, {unknown} unknown, {skipped} skipped, {errors} errors. ({format_duration(stats.total)})"
         replaced = sum(1 for r in results if r.replaced_corrupted)
         if replaced:
             summary += f" Replaced {replaced} corrupted files."
+        if stats.still_empty:
+            summary += f" {len(stats.still_empty)} empty files have no good copy in the sources."
         self._status_var.set(summary)
         logger.info(summary)
 

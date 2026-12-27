@@ -13,15 +13,18 @@ from ..services.log_service import LogService
 from ..services.processing_service import ProcessingService
 from ..handlers.registry import HandlerRegistry
 from ..steps.file_finder import BaseFileFinder
+from ..utils.transfer import PARTIAL_SUFFIX
 from .theme import (BG, BG_SURFACE, BG_INPUT, FG, FG_DIM, FG_HEADING,
-                    ACCENT, ACCENT_HOVER, SUCCESS, BORDER)
+                    ACCENT, ACCENT_HOVER, SUCCESS, BORDER, REPLACES, STILL_EMPTY)
+from .file_icons import photo_icon, video_icon
 from .format_help_window import show_format_help
 from .ignore_window import show_ignore_window
 from .widgets.directory_entry import DirectoryEntry
 from .widgets.file_type_selector import FileTypeSelector
 from .widgets.source_selector import SourceSelector
 from .file_counter import FileCounter
-from .processing_controller import ProcessingController
+from .processing_controller import (PHOTO_TAG, REPLACES_TAG, STILL_EMPTY_TAG, VIDEO_TAG,
+                                    ProcessingController)
 from .review_window import ReviewWindow
 from .view_mode import ViewMode
 
@@ -60,7 +63,7 @@ class AppWindow(ctk.CTk):
         base = Path(getattr(sys, '_MEIPASS', Path(__file__).parent))
         icon_path = base / "assets" / "logo.png"
         if icon_path.exists():
-            self.iconbitmap(default="")
+            self.iconbitmap()  # only tells customtkinter not to set its own icon
             icon = tk.PhotoImage(file=str(icon_path))
             self.iconphoto(True, icon)
             self._icon = icon  # prevent garbage collection
@@ -273,6 +276,11 @@ class AppWindow(ctk.CTk):
 
         self._tree_view = ttk.Treeview(self._tree_frame, show="tree", selectmode="none")
         self._tree_view.grid(row=0, column=0, sticky=tk.NSEW, padx=12, pady=(8, 4))
+        self._file_icons = {PHOTO_TAG: photo_icon(self), VIDEO_TAG: video_icon(self)}
+        for tag, icon in self._file_icons.items():
+            self._tree_view.tag_configure(tag, image=icon)
+        self._tree_view.tag_configure(REPLACES_TAG, foreground=REPLACES)
+        self._tree_view.tag_configure(STILL_EMPTY_TAG, foreground=STILL_EMPTY)
 
         tree_scroll = ttk.Scrollbar(self._tree_frame, orient=tk.VERTICAL, command=self._tree_view.yview)
         tree_scroll.grid(row=0, column=1, sticky=tk.NS, pady=(8, 4))
@@ -350,6 +358,8 @@ class AppWindow(ctk.CTk):
             get_same_name=self._get_same_name,
             get_ignore_patterns=lambda: self._ignore_patterns,
             get_replace_corrupted=self._replace_corrupted_var.get,
+            on_start=lambda: self._counter.pause(),
+            on_finish=lambda: self._counter.resume(),
             btn_move=self._btn_move,
             btn_copy=self._btn_copy,
             btn_dry_run=self._btn_dry_run,
@@ -478,6 +488,7 @@ class AppWindow(ctk.CTk):
         self._same_name.set(SAME_NAME_LABELS.get(same_name, SAME_NAME_LABELS[NUMBER]))
         self._set_ignore_patterns(config.get("ignore_patterns", []))
         self._replace_corrupted_var.set(config.get("replace_corrupted", False))
+        self._processor.folder_counts = config.get("folder_counts", {})
         self._advanced_var.set(config.get("advanced_view", False))
         self._show_view()
 
@@ -493,6 +504,7 @@ class AppWindow(ctk.CTk):
             "same_name": self._get_same_name(),
             "ignore_patterns": self._ignore_patterns,
             "replace_corrupted": self._replace_corrupted_var.get(),
+            "folder_counts": self._processor.folder_counts,
             "advanced_view": self._advanced_var.get(),
         }
 
@@ -515,10 +527,31 @@ class AppWindow(ctk.CTk):
     # ── Lifecycle ──────────────────────────────────────────────
 
     def _on_closing(self) -> None:
+        if self._processor.is_stopping:
+            if messagebox.askyesno(
+                    "Close now?",
+                    "Still finishing the current file. Close without waiting for it?\n\n"
+                    "Its original is safe, but an unfinished copy whose name ends in "
+                    f"{PARTIAL_SUFFIX} may stay in the output folder.",
+                    icon="warning", default="no"):
+                self._save_and_close()
+            return
         if self._processor.is_processing:
-            messagebox.showwarning("Warning", "Processing is still running.")
+            if not messagebox.askyesno(
+                    "Close anyway?",
+                    "Photos are still being processed. Close anyway?\n\n"
+                    "The current file is finished first, so nothing is lost or cut off. "
+                    "The other files stay where they are.",
+                    icon="warning", default="no"):
+                return
+            if self._processor.is_processing:  # it may have ended during the question
+                self._processor.stop(then=self._save_and_close)
+                return
+        if self._review and self._review.winfo_exists() \
+                and not self._review.close(then=self._on_closing):
             return
-        if self._review and self._review.winfo_exists() and not self._review.close():
-            return
+        self._save_and_close()
+
+    def _save_and_close(self) -> None:
         self._save_config()
         self.destroy()
