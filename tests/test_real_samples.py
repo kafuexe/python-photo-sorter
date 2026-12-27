@@ -12,6 +12,7 @@ import pytest
 
 from src.handlers.datestamp_handler import DatestampHandler
 from src.handlers.exifread_handler import ExifReadHandler
+from src.handlers.filename_date_handler import FilenameDateHandler
 from src.handlers.jp2_handler import Jp2Handler
 from src.handlers.pillow_exif_handler import PillowExifHandler
 from src.handlers.pixel_handler import PixelHandler
@@ -93,7 +94,7 @@ def registry():
     for handler in (
         PillowExifHandler, ExifReadHandler, WhatsAppHandler, SamsungHandler,
         PixelHandler, TelegramHandler, ScreenshotHandler, DatestampHandler,
-        PyMediaInfoHandler, Jp2Handler,
+        PyMediaInfoHandler, Jp2Handler, FilenameDateHandler,
     ):
         registry.register(handler())
     return registry
