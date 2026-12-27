@@ -21,6 +21,8 @@ def _format_result(r: FileResult) -> str:
     status = str(r.status.value).upper()
     dest = str(r.destination) if r.destination else "-"
     line = f"  [{status:>7}]  {r.source}  ->  {dest}"
+    if r.replaced_corrupted:
+        line += "  (replaced a corrupted file)"
     if r.error:
         line += f"  ({r.error})"
     return line
@@ -55,6 +57,7 @@ class LogService:
         self._writeln(f"  Extensions:  {', '.join(sorted(config.selected_extensions))}")
         self._writeln(f"  Handle unknown: {config.handle_unknown}")
         self._writeln(f"  Same name:   {config.same_name}")
+        self._writeln(f"  Replace corrupted: {config.replace_corrupted}")
         for pattern in config.ignore_patterns:
             self._writeln(f"  Ignored:     {pattern}")
         self._writeln("")

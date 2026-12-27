@@ -20,6 +20,7 @@ DEFAULTS = {
     "unknown_folder_name": ".unknown",
     "same_name": NUMBER,
     "ignore_patterns": [],
+    "replace_corrupted": False,
 }
 
 

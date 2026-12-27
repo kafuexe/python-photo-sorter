@@ -15,6 +15,7 @@ A desktop app that organizes photos and videos into date-based folders using EXI
 - Move or copy files
 - Dry run preview; double-click a file in it to open it in your default app
 - Ignore files whose name or folder matches any of a list of regular expressions
+- Optionally replace corrupted files in the output folder with a good copy (off by default)
 - Handles files without date data (moves to `.unknown` folder or skips)
 - Customizable date format (e.g. `%Y/%m/%d` creates `2024/01/15/`)
 - Auto-saves settings between sessions
@@ -98,6 +99,15 @@ Settings are stored in `config.json` (created automatically on first run). Each 
 - A pattern with a `/` is looked for in the path below the source folder: `thumbnails/` ignores everything in folders called `thumbnails`.
 - Upper and lower case count as the same.
 - Nothing is sorted while a pattern is invalid.
+
+### Replacing Corrupted Files
+
+Add the folder with the good copies as a source, tick **Replace corrupted files with a good copy**, and sort as usual. A good copy takes the place of a corrupted file that has the same name in the same date folder.
+
+- A file of any type is corrupted when it is empty or holds only zeros. JPG, PNG, WebP, AVIF and TIFF files are also corrupted when they cannot be decoded, such as when they are cut off.
+- A corrupted copy never replaces anything.
+- A corrupted file that still holds some data is moved to the `.corrupted` folder in the output folder, in case it is a different photo with the same name.
+- A dry run shows what would be replaced.
 
 ### Date Format Codes
 

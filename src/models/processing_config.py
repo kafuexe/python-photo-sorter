@@ -17,6 +17,7 @@ class ProcessingConfig:
     input_dirs: list[Path] = None  # every source folder; defaults to just input_dir
     same_name: str = SKIP  # see same_name.py
     ignore_patterns: list[str] = None
+    replace_corrupted: bool = False  # put a good copy in place of a corrupted sorted file
 
     def __post_init__(self):
         if self.selected_extensions is None:
@@ -38,6 +39,7 @@ class ProcessingConfig:
             "unknown_folder_name": self.unknown_folder_name,
             "same_name": self.same_name,
             "ignore_patterns": self.ignore_patterns,
+            "replace_corrupted": self.replace_corrupted,
         }
 
     @classmethod
@@ -53,4 +55,5 @@ class ProcessingConfig:
             input_dirs=data.get("input_dirs"),
             same_name=data.get("same_name", SKIP),
             ignore_patterns=data.get("ignore_patterns", []),
+            replace_corrupted=data.get("replace_corrupted", False),
         )

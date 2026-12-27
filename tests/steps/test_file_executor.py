@@ -1,3 +1,6 @@
+import errno
+import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -98,3 +101,46 @@ class TestFileExecutorEdgeCases:
         dest.mkdir(parents=True)  # dest is a directory, not a file
 
         assert executor.execute(src, dest, "copy") is False
+
+
+class TestFileExecutorFailures:
+    @pytest.mark.parametrize("action", ["copy", "move"])
+    def test_a_failed_copy_leaves_no_partial_file(self, executor, source_file, tmp_path, monkeypatch, action):
+        """Such as when the disk fills up. A move copies when the drives differ."""
+        def fill_disk(_source, dest):
+            Path(dest).write_bytes(b"")
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        real_replace = os.replace
+
+        def other_drive(source, dest):
+            if Path(source).suffix != ".part":
+                raise OSError(errno.EXDEV, "Invalid cross-device link")
+            real_replace(source, dest)
+
+        monkeypatch.setattr(shutil, "copy2", fill_disk)
+        monkeypatch.setattr(os, "replace", other_drive)
+        src = source_file()
+        dest = tmp_path / "out" / "photo.jpg"
+
+        with pytest.raises(OSError, match="No space left"):
+            executor.execute(src, dest, action)
+        assert list(dest.parent.iterdir()) == []
+        assert src.read_bytes() == b"image data"
+
+    def test_moves_to_another_drive(self, executor, source_file, tmp_path, monkeypatch):
+        real_replace = os.replace
+
+        def other_drive(source, dest):
+            if Path(source).suffix != ".part":
+                raise OSError(errno.EXDEV, "Invalid cross-device link")
+            real_replace(source, dest)
+
+        monkeypatch.setattr(os, "replace", other_drive)
+        src = source_file()
+        dest = tmp_path / "out" / "photo.jpg"
+
+        assert executor.execute(src, dest, "move") is True
+        assert dest.read_bytes() == b"image data"
+        assert list(dest.parent.iterdir()) == [dest]
+        assert not src.exists()

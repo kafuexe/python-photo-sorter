@@ -18,3 +18,4 @@ class FileResult:
     status: FileStatus = FileStatus.pending
     error: str | None = None
     metadata: dict = field(default_factory=dict)
+    replaced_corrupted: bool = False  # took the place of a corrupted file

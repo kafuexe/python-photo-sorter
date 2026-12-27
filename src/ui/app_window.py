@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 FORMAT_HINT = "e.g. %Y/%m/%d \u2192 2024/01/15"
 
 WINDOW_WIDTH = 850
-BASE_HEIGHT = 585
+BASE_HEIGHT = 615
 SOURCE_LIST_HEIGHT = 80  # extra room the source list needs over a single entry
 PREVIEW_HEIGHT = 225
 SCREEN_MARGIN = 80  # title bar and taskbar
@@ -163,6 +163,12 @@ class AppWindow(ctk.CTk):
             fg_color=BG_INPUT, unselected_color=BG_INPUT, unselected_hover_color=BORDER,
             selected_color=ACCENT, selected_hover_color=ACCENT_HOVER, text_color=FG)
         self._same_name.pack(side=tk.LEFT)
+
+        self._replace_corrupted_var = tk.BooleanVar(value=False)
+        ctk.CTkCheckBox(opts_inner, text="Replace corrupted files with a good copy",
+                        variable=self._replace_corrupted_var,
+                        fg_color=ACCENT, hover_color=ACCENT,
+                        text_color=FG).pack(anchor=tk.W, padx=12, pady=(0, 6))
 
         ignore_row = ctk.CTkFrame(opts_inner, fg_color="transparent")
         ignore_row.pack(fill=tk.X, padx=12, pady=(0, 10))
@@ -311,6 +317,7 @@ class AppWindow(ctk.CTk):
             get_unknown=self._unknown_var.get,
             get_same_name=self._get_same_name,
             get_ignore_patterns=lambda: self._ignore_patterns,
+            get_replace_corrupted=self._replace_corrupted_var.get,
             btn_move=self._btn_move,
             btn_copy=self._btn_copy,
             btn_dry_run=self._btn_dry_run,
@@ -386,6 +393,7 @@ class AppWindow(ctk.CTk):
         same_name = config.get("same_name")
         self._same_name.set(SAME_NAME_LABELS.get(same_name, SAME_NAME_LABELS[NUMBER]))
         self._set_ignore_patterns(config.get("ignore_patterns", []))
+        self._replace_corrupted_var.set(config.get("replace_corrupted", False))
 
     def _get_current_config(self) -> dict:
         return {
@@ -398,6 +406,7 @@ class AppWindow(ctk.CTk):
             "handle_unknown": self._unknown_var.get(),
             "same_name": self._get_same_name(),
             "ignore_patterns": self._ignore_patterns,
+            "replace_corrupted": self._replace_corrupted_var.get(),
         }
 
     def _save_config(self) -> None:
