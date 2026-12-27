@@ -149,6 +149,7 @@ def test_clicking_the_path_opens_the_folder_and_the_photo_still_closes(  # noqa:
         window, monkeypatch):
     opened = []
     monkeypatch.setattr("src.ui.large_preview.open_with_default_app", opened.append)
+    wait_for(window, window._picture_ready)
     window._name_label._label.event_generate("<Button-1>")  # below a photo, one by one
     assert opened == [window._folder]
 
