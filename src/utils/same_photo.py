@@ -1,4 +1,4 @@
-"""Tell whether two files show the same photo, saved in another quality."""
+"""Tell whether a file shows a photo that another file already holds as well or better."""
 import math
 from pathlib import Path
 
@@ -14,22 +14,28 @@ MAX_MEAN = 3
 MAX_ANYWHERE = 40
 
 
-def same_photo(first: Path, second: Path) -> bool:
-    """Whether two JPEGs have equal width and height and look the same all over.
+def adds_nothing(new: Path, kept: Path) -> bool:
+    """Whether two JPEGs show the same photo and the new one is not of higher quality.
 
-    Metadata and compression may differ. A file that cannot be decoded is never the same.
+    The same photo has equal width and height and looks the same all over. Metadata may
+    differ. A file that cannot be decoded is never the same.
     """
-    if not {first.suffix.lower(), second.suffix.lower()} <= SUFFIXES:
+    if not {new.suffix.lower(), kept.suffix.lower()} <= SUFFIXES:
         return False
     try:
-        with Image.open(first) as a, Image.open(second) as b:
-            if a.size != b.size:
+        with Image.open(new) as a, Image.open(kept) as b:
+            if a.size != b.size or _coarseness(a) < _coarseness(b):
                 return False
             difference = ImageChops.difference(_small(a), _small(b))
     except Exception:  # Pillow's decoders raise many different types
         return False
     return (max(ImageStat.Stat(difference).mean) <= MAX_MEAN
             and max(high for _, high in difference.getextrema()) <= MAX_ANYWHERE)
+
+
+def _coarseness(image: Image.Image) -> int:
+    """How much detail the JPEG gave up in brightness, from the steps it was rounded to."""
+    return sum(image.quantization[0])
 
 
 def _small(image: Image.Image) -> Image.Image:

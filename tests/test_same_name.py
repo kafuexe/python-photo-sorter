@@ -140,17 +140,27 @@ def two_qualities():
 @pytest.mark.parametrize("dry_run", [True, False])
 @pytest.mark.parametrize("action", ["copy", "move"])
 @pytest.mark.parametrize("same_name", ["number", "ask"])
-def test_the_same_photo_in_another_quality_is_skipped(add, run, tmp_path, two_qualities, action,
-                                                      same_name, dry_run):
-    better, sorted_one = two_qualities
-    assert better != sorted_one
+def test_the_same_photo_in_lower_quality_is_skipped(add, run, tmp_path, two_qualities, action,
+                                                    same_name, dry_run):
+    sorted_one, worse = two_qualities
     out = tmp_path / "out" / "2024" / f"{NAME}.jpg"
     out.parent.mkdir(parents=True)
     out.write_bytes(sorted_one)
-    source = add("a", better)
+    source = add("a", worse)
 
     [result] = run(source, action=action, same_name=same_name, dry_run=dry_run,
                    on_conflict=lambda _: pytest.fail("asked"))
     assert result.status.value == "skipped"
     assert sorted_photos(tmp_path) == {f"{NAME}.jpg": sorted_one}
-    assert (source / f"{NAME}.jpg").read_bytes() == better  # nothing is lost
+    assert (source / f"{NAME}.jpg").read_bytes() == worse  # nothing is lost
+
+
+def test_the_same_photo_in_higher_quality_is_added_once(add, run, tmp_path, two_qualities):
+    better, sorted_one = two_qualities
+    run(add("a", sorted_one))
+    source = add("b", better)
+    [preview] = run(source, dry_run=True)
+    assert preview.destination.name == f"{NAME} (2).jpg"
+    for _ in range(2):
+        run(source)
+        assert sorted_photos(tmp_path) == {f"{NAME}.jpg": sorted_one, f"{NAME} (2).jpg": better}
