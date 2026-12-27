@@ -9,6 +9,7 @@ from pathlib import Path
 from PIL import ExifTags, Image
 
 from .base import BaseHandler
+from .empty_date import is_empty_date
 
 logger = logging.getLogger(__name__)
 
@@ -69,12 +70,15 @@ class PillowExifHandler(BaseHandler):
             if dat and str(dat).strip():
                 try:
                     date_str = str(dat).strip()[:19]
-                    metadata = {"date": datetime.strptime(date_str, EXIF_DATE_FORMAT)}
-                    if sub:
-                        metadata["subsecond"] = str(sub)
-                    return metadata
+                    date = datetime.strptime(date_str, EXIF_DATE_FORMAT)
                 except ValueError:
                     continue
+                if is_empty_date(date):
+                    continue
+                metadata = {"date": date}
+                if sub:
+                    metadata["subsecond"] = str(sub)
+                return metadata
 
         return {}
 
@@ -118,7 +122,9 @@ class PillowExifHandler(BaseHandler):
             for parse in (datetime.fromisoformat, parsedate_to_datetime):
                 try:
                     # A date with an offset is kept as written, like Apple video dates.
-                    return {"date": parse(value).replace(tzinfo=None)}
+                    date = parse(value).replace(tzinfo=None)
                 except (ValueError, TypeError, IndexError):
                     continue
+                if not is_empty_date(date):
+                    return {"date": date}
         return {}

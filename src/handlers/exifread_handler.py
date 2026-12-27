@@ -5,6 +5,7 @@ from pathlib import Path
 import exifread
 
 from .base import BaseHandler
+from .empty_date import is_empty_date
 from .exif_source import open_exif_source
 
 logger = logging.getLogger(__name__)
@@ -54,7 +55,7 @@ class ExifReadHandler(BaseHandler):
             if not value:
                 continue
             date = self._parse_date(str(value))
-            if date:
+            if date and not is_empty_date(date):
                 metadata["date"] = date
                 break
 

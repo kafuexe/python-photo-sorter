@@ -1,11 +1,17 @@
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch, MagicMock
+import struct
 import sys
 
 import pytest
 
+from src.handlers.filename_date_handler import FilenameDateHandler
 from src.handlers.pymediainfo_handler import PyMediaInfoHandler
+from src.handlers.registry import HandlerRegistry
+from src.steps.metadata_extractor import MetadataExtractor
+
+SAMPLES = Path(__file__).parents[1] / "fixtures" / "samples"
 
 
 def local(*parts):
@@ -240,7 +246,7 @@ class TestPyMediaInfoParseDate:
             ("2024-06-15 23:30:00 UTC", local(2024, 6, 15, 23, 30)),  # current format
             ("2021-03-04T12:00:00.000000Z UTC", local(2021, 3, 4, 12)),  # FLV
             ("2021-03-04T12:00:00Z", local(2021, 3, 4, 12)),
-            ("1970-01-01 00:00:00", datetime(1970, 1, 1)),
+            ("1970-01-02 00:00:00", datetime(1970, 1, 2)),
             # Apple: the time as filmed, with its offset, is kept as filmed.
             ("2021-03-04T01:30:00+0900", datetime(2021, 3, 4, 1, 30)),
             ("2021-03-04T01:30:00-05:00", datetime(2021, 3, 4, 1, 30)),
@@ -258,6 +264,11 @@ class TestPyMediaInfoParseDate:
             "2024-13-01 00:00:00",  # month 13
             "UTC",
             "UTC ",
+            # an empty timestamp, counted from 1970 or, in MP4 and MOV, from 1904
+            "1970-01-01 00:00:00",
+            "1970-01-01 00:00:00 UTC",
+            "UTC 1970-01-01 00:00:00",
+            "1904-01-01 00:00:00 UTC",
         ],
     )
     def test_invalid_date_strings_return_none(self, date_str):
@@ -265,8 +276,8 @@ class TestPyMediaInfoParseDate:
 
     def test_dates_before_1970_are_kept(self):
         # Converting these to local time fails on Windows; the date must not be lost.
-        result = PyMediaInfoHandler._parse_date("1904-01-01 00:00:00 UTC")
-        assert result is not None and result.year in (1903, 1904)
+        result = PyMediaInfoHandler._parse_date("1955-06-15 12:00:00 UTC")
+        assert result is not None and result.year == 1955
 
     def test_truncates_to_19_chars(self):
         # Extra trailing data after 19 chars should be ignored
@@ -280,6 +291,40 @@ class TestPyMediaInfoParseDate:
     def test_strips_whitespace_with_utc(self):
         result = PyMediaInfoHandler._parse_date("  UTC 2024-06-15 14:30:00  ")
         assert result == local(2024, 6, 15, 14, 30)
+
+
+class TestEmptyTimestamps:
+    def test_next_date_field_is_used(self, mock_pymediainfo, handler):
+        mock_pymediainfo.MediaInfo.parse.return_value = MockMediaInfo(
+            [MockTrack(
+                "General",
+                tagged_date="1970-01-01 00:00:00 UTC",
+                encoded_date="2021-05-06 07:08:09",
+            )]
+        )
+
+        with patch.dict(sys.modules, {"pymediainfo": mock_pymediainfo}):
+            result = handler.extract_metadata(Path("video.mp4"))
+        assert result == {"date": datetime(2021, 5, 6, 7, 8, 9)}
+
+    @pytest.mark.parametrize("seconds_since_1904", [0, 2082844800], ids=["1904", "1970"])
+    def test_real_video_falls_back_to_the_date_in_its_name(self, tmp_path, seconds_since_1904):
+        data = bytearray((SAMPLES / "with-gps.mp4").read_bytes())
+        for box in (b"mvhd", b"tkhd", b"mdhd"):
+            start = data.find(box)
+            while start != -1:
+                assert data[start + 4] == 0  # version 0: two 4-byte times follow
+                struct.pack_into(">II", data, start + 8, seconds_since_1904, seconds_since_1904)
+                start = data.find(box, start + 4)
+        video = tmp_path / "lv_0_20220108141933.mp4"
+        video.write_bytes(data)
+        registry = HandlerRegistry()
+        registry.register(PyMediaInfoHandler())
+        registry.register(FilenameDateHandler())
+
+        date = MetadataExtractor(registry).extract(video).get("date")
+
+        assert date == datetime(2022, 1, 8, 14, 19, 33)
 
 
 class TestPyMediaInfoAviDates:

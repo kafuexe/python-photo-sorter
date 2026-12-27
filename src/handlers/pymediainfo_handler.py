@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .base import BaseHandler
+from .empty_date import is_empty_date
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +17,8 @@ _DATE_FIELDS = (
     "recorded_date",  # AVI, MKV; may be a date alone
     "mastered_date",  # AVI (Canon)
 )
+# MP4 and MOV timestamps count from 1904, so an empty (zero) one can read as this day.
+_EMPTY_MP4_DATE = "1904-01-01"
 
 
 class PyMediaInfoHandler(BaseHandler):
@@ -78,7 +81,7 @@ class PyMediaInfoHandler(BaseHandler):
 
     @staticmethod
     def _parse_date(date_str: str) -> datetime | None:
-        """Parse a MediaInfo date into local time.
+        """Parse a MediaInfo date into local time, or None if it is empty or unreadable.
 
         MediaInfo marks UTC dates with "UTC" before or after the value, or "Z".
         A date with an offset such as "+0900" (Apple) is already the local time
@@ -87,6 +90,8 @@ class PyMediaInfoHandler(BaseHandler):
         text = date_str.strip()
         is_utc = text.startswith("UTC ") or text.endswith((" UTC", "Z"))
         text = text.removeprefix("UTC ").strip()[:19].replace("T", " ")
+        if text.startswith(_EMPTY_MP4_DATE):
+            return None
 
         for date_format in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
             try:
@@ -95,6 +100,9 @@ class PyMediaInfoHandler(BaseHandler):
             except ValueError:
                 continue
         else:
+            return None
+
+        if is_empty_date(date):
             return None
 
         if is_utc:
