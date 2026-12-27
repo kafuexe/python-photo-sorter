@@ -1,4 +1,6 @@
 """Sorting from several source folders in one run."""
+import threading
+
 import pytest
 
 from src.handlers.registry import HandlerRegistry
@@ -77,3 +79,22 @@ def test_log_lists_every_source(sources, tmp_path):
     log.finish([])
     text = path.read_text(encoding="utf-8")
     assert all(f"Source:      {folder}\n" in text for folder in sources)
+
+
+def test_the_scan_reports_its_progress_and_its_folder_counts(service, sources, tmp_path):
+    steps = []
+    _, stats = service.process(config_for(tmp_path, sources), on_scan=steps.append)
+    assert [(s.source, s.folders, s.files) for s in steps] == [(1, 1, 1), (2, 2, 1), (2, 3, 2)]
+    assert steps[-1].fraction == 1
+    assert stats.folder_counts == {str(sources[0]): 1, str(sources[1]): 2}
+
+
+def test_a_stopped_scan_does_not_count_the_source_it_was_in(service, sources, tmp_path):
+    stop = threading.Event()
+
+    def on_scan(progress):
+        if progress.source == 2:
+            stop.set()
+    results, stats = service.process(config_for(tmp_path, sources), on_scan=on_scan, cancel_event=stop)
+    assert results == []
+    assert stats.folder_counts == {str(sources[0]): 1}

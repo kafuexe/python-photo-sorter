@@ -18,9 +18,9 @@ def app(open_app, tmp_path):  # noqa: F811
     folders = []
     for name, count in (("a", 1), ("b", 2)):
         folder = tmp_path / name
-        folder.mkdir()
         for i in range(count):
-            (folder / f"IMG-20240615-WA000{count}{i}.jpg").write_bytes(b"x")
+            (folder / str(i)).mkdir(parents=True)
+            (folder / str(i) / f"IMG-20240615-WA000{count}{i}.jpg").write_bytes(b"x")
         folders.append(str(folder))
     (tmp_path / "out").mkdir()
     (tmp_path / "config.json").write_text(json.dumps({
@@ -33,17 +33,19 @@ def app(open_app, tmp_path):  # noqa: F811
 
 @pytest.fixture
 def slow_drive(monkeypatch):
-    """Holds the listing before the last photo of the second source until it is set."""
+    """Holds the scan of the second source, after its first photo, until it is set."""
     go_on = threading.Event()
     real = recursive_finder.list_files
 
-    def slow(root, suffixes, is_cancelled=lambda: False):
-        for path in real(root, suffixes, is_cancelled):
-            yield path
-            if root.name == "b":
+    def slow(root, suffixes, is_cancelled, on_folder):
+        found = 0
+        for path in real(root, suffixes, is_cancelled, on_folder):
+            if root.name == "b" and found == 1:
                 while not go_on.wait(0.01):
                     if is_cancelled():
                         return
+            yield path
+            found += 1
     monkeypatch.setattr(recursive_finder, "list_files", slow)
     yield go_on
     go_on.set()
@@ -55,11 +57,28 @@ def progress(app):
 
 def test_a_slow_listing_shows_how_far_it_is(app, slow_drive):
     app._on_dry_run_click()
-    wait_for(app, lambda: progress(app) == "Listing files: 2 found (source 2 of 2)")
+    wait_for(app, lambda: progress(app) == "Scanning: 2 files found in 4 folders (source 2 of 2)")
     slow_drive.set()
     wait_for(app, lambda: not app._processor.is_processing)
     assert app._status_var.get().startswith("Dry run complete")
     assert app._tree_summary_label.cget("text").startswith("Would sort 3 files")
+
+
+def test_the_bar_and_the_time_left_follow_the_scan(app, slow_drive):
+    app._on_dry_run_click()
+    wait_for(app, lambda: "left to scan" in app._timing_label.cget("text"))
+    assert app._progress_bar.get() == pytest.approx(4 / 5)
+    slow_drive.set()
+    wait_for(app, lambda: not app._processor.is_processing)
+
+
+def test_folder_counts_are_remembered_for_the_next_estimate(app, open_app, tmp_path):  # noqa: F811
+    app._on_dry_run_click()
+    wait_for(app, lambda: not app._processor.is_processing)
+    expected = {str(tmp_path / "a"): 2, str(tmp_path / "b"): 3}
+    assert app._processor.folder_counts == expected
+    app._on_closing()
+    assert open_app()._processor._build_config("copy").folder_counts == expected
 
 
 def test_stop_works_while_files_are_listed(app, slow_drive):
@@ -74,7 +93,7 @@ def test_one_source_is_not_numbered(app, slow_drive, tmp_path):
     app._sources.set_mode("single")
     app._sources._single.set(str(tmp_path / "b"))
     app._on_dry_run_click()
-    wait_for(app, lambda: progress(app) == "Listing files: 1 found")
+    wait_for(app, lambda: progress(app) == "Scanning: 1 files found in 2 folders")
     slow_drive.set()
     wait_for(app, lambda: not app._processor.is_processing)
 

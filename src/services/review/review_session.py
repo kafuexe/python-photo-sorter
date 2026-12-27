@@ -48,6 +48,7 @@ class ReviewSession:
         self.folder = folder
         self._lock = threading.RLock()
         self._save_lock = threading.Lock()
+        self._stop_removing = threading.Event()
         self._store = SelectionStore(folder)
         self._cache = FeatureCache(folder)
 
@@ -397,10 +398,16 @@ class ReviewSession:
         """Permanently delete rejected photos."""
         return self._remove("deleted", lambda photo: photo.path.unlink(), on_progress)
 
+    def stop_removing(self) -> None:
+        """End a move or delete after the photo it is on."""
+        self._stop_removing.set()
+
     def _remove(self, how: str, action, on_progress) -> tuple[int, list[str]]:
         """Run action on each rejected photo. Returns how many worked, and the problems."""
         done, problems = 0, []
         for photo in self.rejected_photos():
+            if self._stop_removing.is_set():
+                break
             try:
                 stat = photo.path.stat()
                 if stat.st_size != photo.size or abs(int(stat.st_mtime) - photo.mtime) > 2:

@@ -9,13 +9,14 @@ from typing import Callable, Iterator
 
 from ..models.file_result import FileResult, FileStatus
 from ..models.processing_config import ProcessingConfig
+from ..models.scan_progress import ScanEstimate, ScanProgress
 from ..models.same_name import ASK, SKIP, NameConflict
 from ..steps.file_finder import BaseFileFinder
 from ..steps.metadata_extractor import BaseMetadataExtractor
 from ..steps.destination_resolver import BaseDestinationResolver
 from ..steps.file_executor import BaseFileExecutor
 from ..utils.corrupted import is_blank, is_corrupted
-from ..utils.file_names import numbered_names, same_content
+from ..utils.file_names import looks_same, numbered_names, same_content
 from ..utils.timing import timed, TimingStats
 
 logger = logging.getLogger(__name__)
@@ -58,14 +59,13 @@ class ProcessingService:
         on_total: Callable[[int], None] | None = None,
         cancel_event: threading.Event | None = None,
         on_conflict: Callable[[NameConflict], Path | None] | None = None,
-        on_listing: Callable[[int, int], None] = lambda _found, _source: None,
+        on_scan: Callable[[ScanProgress], None] = lambda _: None,
     ) -> tuple[list[FileResult], TimingStats]:
         """on_conflict is called when config.same_name is ASK. It returns where the
         photo should go, or None to leave it. A dry run never asks: it shows the
         numbered name instead.
 
-        on_listing is called while the files are being found, with how many there are so
-        far and the number of the source being listed, from 1.
+        on_scan is called after each folder while the files are being found.
         """
 
         stats = TimingStats()
@@ -74,7 +74,7 @@ class ProcessingService:
 
         def run_pipeline():
             file_paths, stats.find = timed(
-                lambda: self._find(config, on_listing, cancel_event)
+                lambda: self._find(config, stats, on_scan, cancel_event)
             )
 
             if on_total:
@@ -109,7 +109,8 @@ class ProcessingService:
     # Internal
     # ---------------------
 
-    def _find(self, config: ProcessingConfig, on_listing, cancel_event) -> list[Path]:
+    def _find(self, config: ProcessingConfig, stats: TimingStats, on_scan,
+              cancel_event) -> list[Path]:
         """Every matching file once, in the order the folders are listed.
 
         The order decides who keeps a name, so a folder listed above the one that
@@ -118,21 +119,33 @@ class ProcessingService:
         def is_cancelled() -> bool:
             return cancel_event is not None and cancel_event.is_set()
 
+        sources = [str(folder) for folder in config.input_dirs]
+        estimate = ScanEstimate(sources, config.folder_counts)
+        folders_before = 0
         files = []
         searched: list[Path] = []
         for number, folder in enumerate(config.input_dirs, 1):
             if is_cancelled():
                 break
-            before = len(files)
-            on_listing(before, number)
             root = folder.resolve()
             if any(root.is_relative_to(earlier) for earlier in searched):
                 continue
             nested = [earlier for earlier in searched if earlier.is_relative_to(root)]
+            files_before, folders = len(files), 0
+
+            def on_folder(found: int, fraction: float) -> None:
+                nonlocal folders
+                folders += 1
+                on_scan(ScanProgress(
+                    files_before + found, folders_before + folders,
+                    estimate.total(number, folders_before, folders, fraction), number))
+
             found = self._finder.find(
                 folder, config.selected_extensions, config.ignore_patterns,
-                on_found=lambda count: on_listing(before + count, number),
-                is_cancelled=is_cancelled)
+                on_folder=on_folder, is_cancelled=is_cancelled)
+            if not is_cancelled():
+                stats.folder_counts[sources[number - 1]] = folders
+            folders_before += folders
             for path in found:
                 if nested:
                     location = root / path.relative_to(folder)
@@ -241,12 +254,14 @@ class ProcessingService:
 
         The destination is None when the photo should stay in its source folder.
         """
+        # A dry run changes nothing, so it may go by a quick look.
+        same = looks_same if config.dry_run else same_content
         for candidate in numbered_names(destination):
             claimed_by = claimed_dests.get(os.path.normcase(candidate))
             holder = claimed_by or (candidate if candidate.exists() else None)
             if holder is None:
                 break
-            if same_content(file_path, holder):
+            if same(file_path, holder):
                 return None, False
             if (config.replace_corrupted and not claimed_by and candidate.is_file()
                     and is_corrupted(candidate) and not is_corrupted(file_path)):

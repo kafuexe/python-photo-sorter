@@ -95,3 +95,11 @@ def test_only_junctions_that_lead_back_are_left_out(tmp_path, monkeypatch):
     assert _leads_back(Entry(inner / "up", True))
     assert not _leads_back(Entry(inner / "other", True))
     assert not _leads_back(Entry(inner, False))
+
+
+def test_progress_only_grows_and_ends_at_one(tree):
+    done = []
+    list(list_files(tree, {".jpg"}, on_folder=done.append))
+    assert len(done) == 1 + sum(p.is_dir() for p in tree.rglob("*"))
+    assert done == sorted(done)
+    assert done[0] < 1 and done[-1] == 1

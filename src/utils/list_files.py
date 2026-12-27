@@ -8,16 +8,23 @@ logger = logging.getLogger(__name__)
 
 
 def list_files(root: Path, suffixes: set[str],
-               is_cancelled: Callable[[], bool] = lambda: False) -> Iterator[Path]:
+               is_cancelled: Callable[[], bool] = lambda: False,
+               on_folder: Callable[[float], None] = lambda _: None) -> Iterator[Path]:
     """Yield the files at any depth whose suffix, in lower case, is in suffixes.
 
     The system reports a file's type along with its name. Using that saves a request to
     the drive for every file, which rglob() with is_file() does make.
     A folder that cannot be read is logged and left out.
+
+    on_folder is called after each folder with the fraction that is done, from 0 to 1.
+    The number of folders is not known ahead, so each folder counts for an equal part of
+    the one it is in.
     """
-    folders = [str(root)]
+    folders = [(str(root), 1.0)]  # with the part of the whole that each stands for
+    done = 0.0
     while folders:
-        folder = folders.pop()
+        folder, part = folders.pop()
+        subfolders = []
         try:
             with os.scandir(folder) as entries:
                 for entry in entries:
@@ -26,13 +33,17 @@ def list_files(root: Path, suffixes: set[str],
                     try:
                         if entry.is_dir(follow_symlinks=False):
                             if not _leads_back(entry):
-                                folders.append(entry.path)
+                                subfolders.append(entry.path)
                         elif os.path.splitext(entry.name)[1].lower() in suffixes and entry.is_file():
                             yield Path(entry.path)
                     except OSError as e:
                         logger.warning("Left out %s: %s", entry.path, e)
         except OSError as e:
             logger.warning("Could not list %s: %s", folder, e)
+        part /= len(subfolders) + 1
+        folders += [(subfolder, part) for subfolder in subfolders]
+        done += part
+        on_folder(done if folders else 1.0)
 
 
 def _leads_back(entry: os.DirEntry) -> bool:

@@ -109,3 +109,14 @@ def test_ask_answered_with_nothing_leaves_the_photo(add, run, tmp_path):
     run(first, second, same_name="ask", action="move", on_conflict=lambda _: None)
     assert sorted_photos(tmp_path) == {f"{NAME}.jpg": b"one"}
     assert (second / f"{NAME}.jpg").read_bytes() == b"two"
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_difference_in_the_middle_is_never_lost_in_a_real_run(add, run, tmp_path, dry_run):
+    content = bytes(range(256)) * 2000
+    middle = len(content) // 2
+    changed = content[:middle] + b"changed" + content[middle + 7:]
+    results = run(add("a", content), add("b", changed), dry_run=dry_run)
+    if not dry_run:
+        assert sorted_photos(tmp_path) == {f"{NAME}.jpg": content, f"{NAME} (2).jpg": changed}
+    assert len(results) == 2

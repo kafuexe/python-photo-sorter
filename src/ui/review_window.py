@@ -55,6 +55,8 @@ class ReviewWindow(ctk.CTkToplevel):
         self._cancel = threading.Event()
         self._learn_needed = threading.Event()
         self._busy = False       # moving or deleting
+        self._closing = None     # called once the window has closed, when that has to wait
+        self._closed = False
         self._removed = 0        # progress of moving or deleting
         self._outcome: tuple | None = None
         self._loader = ThreadPoolExecutor(1, thread_name_prefix="preview")
@@ -208,6 +210,8 @@ class ReviewWindow(ctk.CTkToplevel):
         elif self._session:
             if self._outcome:
                 self._show_outcome()
+                if self._closed:
+                    return
             self._refresh()
         self._ticking = self.after(REFRESH_MS, self._tick)
 
@@ -494,9 +498,14 @@ class ReviewWindow(ctk.CTkToplevel):
             self._graph.reload()
         self._refresh()
         text = f"{verb} {count_photos(done)}."
+        if self._closing and not problems:
+            self._close_now()
+            return
         if problems:
             text += f"\n\n{len(problems)} could not be processed:\n" + "\n".join(problems[:10])
             messagebox.showwarning("Finished with problems", text, parent=self)
+            if self._closing:
+                self._close_now()
         else:
             messagebox.showinfo("Complete", text, parent=self)
 
@@ -506,12 +515,37 @@ class ReviewWindow(ctk.CTkToplevel):
     def is_busy(self) -> bool:
         return self._busy
 
-    def close(self) -> bool:
-        """Close the window. Returns False if photos are still being moved or deleted."""
-        if self._busy:
-            messagebox.showwarning("Warning", "Rejected photos are still being processed.",
-                                   parent=self)
+    def close(self, then=lambda: None) -> bool:
+        """Close the window. While photos are being moved or deleted it asks first.
+
+        Returns False when the window is still open. If it closes later, after the photo
+        being moved or deleted, then() is called.
+        """
+        if self._busy and self._closing:
+            self._closing = then
             return False
+        if self._busy:
+            if not messagebox.askyesno(
+                    "Close anyway?",
+                    "Rejected photos are still being moved or deleted. Close anyway?\n\n"
+                    "The current photo is finished first. The other ones stay where they are, "
+                    "and stay rejected.",
+                    icon="warning", default="no", parent=self):
+                return False
+            if self._busy:  # it may have ended during the question
+                self._closing = then
+                self._session.stop_removing()
+                return False
+        self._close()
+        return True
+
+    def _close_now(self) -> None:
+        then = self._closing
+        self._close()
+        then()
+
+    def _close(self) -> None:
+        self._closed = True
         self._cancel.set()  # the scan saves what it has read, then stops
         if self._gallery:
             self._gallery.close()
@@ -522,4 +556,3 @@ class ReviewWindow(ctk.CTkToplevel):
         if self._redraw:
             self.after_cancel(self._redraw)
         self.destroy()
-        return True

@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 class FileFinder(BaseFileFinder):
     def find(self, directory: Path, extensions: list[str],
              ignore_patterns: list[str] = (),
-             on_found: Callable[[int], None] = lambda _: None,
+             on_folder: Callable[[int, float], None] = lambda _files, _done: None,
              is_cancelled: Callable[[], bool] = lambda: False) -> list[Path]:
         """Recursively find files matching given extensions, except the ignored ones."""
         rules = IgnoreRules(ignore_patterns)
@@ -24,12 +24,12 @@ class FileFinder(BaseFileFinder):
         results = []
         ignored = 0
 
-        for file_path in list_files(directory, ext_set, is_cancelled):
+        for file_path in list_files(directory, ext_set, is_cancelled,
+                                    lambda done: on_folder(len(results), done)):
             if rules.matches(file_path, directory):
                 ignored += 1
             else:
                 results.append(file_path)
-                on_found(len(results))
 
         results = sorted(results)
         logger.info("Found %d files in %s, ignored %d", len(results), directory, ignored)

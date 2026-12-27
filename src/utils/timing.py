@@ -21,6 +21,7 @@ class TimingStats:
     execute: float = 0.0
     total: float = 0.0
     file_count: int = 0
+    folder_counts: dict[str, int] = field(default_factory=dict)  # of the sources searched in full
     _per_file: list[dict] = field(default_factory=list)
 
     def record(self, file: str, extract: float, resolve: float, execute: float) -> None:

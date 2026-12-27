@@ -13,6 +13,7 @@ from ..services.log_service import LogService
 from ..services.processing_service import ProcessingService
 from ..handlers.registry import HandlerRegistry
 from ..steps.file_finder import BaseFileFinder
+from ..utils.transfer import PARTIAL_SUFFIX
 from .theme import (BG, BG_SURFACE, BG_INPUT, FG, FG_DIM, FG_HEADING,
                     ACCENT, ACCENT_HOVER, SUCCESS, BORDER)
 from .format_help_window import show_format_help
@@ -480,6 +481,7 @@ class AppWindow(ctk.CTk):
         self._same_name.set(SAME_NAME_LABELS.get(same_name, SAME_NAME_LABELS[NUMBER]))
         self._set_ignore_patterns(config.get("ignore_patterns", []))
         self._replace_corrupted_var.set(config.get("replace_corrupted", False))
+        self._processor.folder_counts = config.get("folder_counts", {})
         self._advanced_var.set(config.get("advanced_view", False))
         self._show_view()
 
@@ -495,6 +497,7 @@ class AppWindow(ctk.CTk):
             "same_name": self._get_same_name(),
             "ignore_patterns": self._ignore_patterns,
             "replace_corrupted": self._replace_corrupted_var.get(),
+            "folder_counts": self._processor.folder_counts,
             "advanced_view": self._advanced_var.get(),
         }
 
@@ -517,10 +520,31 @@ class AppWindow(ctk.CTk):
     # ── Lifecycle ──────────────────────────────────────────────
 
     def _on_closing(self) -> None:
+        if self._processor.is_stopping:
+            if messagebox.askyesno(
+                    "Close now?",
+                    "Still finishing the current file. Close without waiting for it?\n\n"
+                    "Its original is safe, but an unfinished copy whose name ends in "
+                    f"{PARTIAL_SUFFIX} may stay in the output folder.",
+                    icon="warning", default="no"):
+                self._save_and_close()
+            return
         if self._processor.is_processing:
-            messagebox.showwarning("Warning", "Processing is still running.")
+            if not messagebox.askyesno(
+                    "Close anyway?",
+                    "Photos are still being processed. Close anyway?\n\n"
+                    "The current file is finished first, so nothing is lost or cut off. "
+                    "The other files stay where they are.",
+                    icon="warning", default="no"):
+                return
+            if self._processor.is_processing:  # it may have ended during the question
+                self._processor.stop(then=self._save_and_close)
+                return
+        if self._review and self._review.winfo_exists() \
+                and not self._review.close(then=self._on_closing):
             return
-        if self._review and self._review.winfo_exists() and not self._review.close():
-            return
+        self._save_and_close()
+
+    def _save_and_close(self) -> None:
         self._save_config()
         self.destroy()

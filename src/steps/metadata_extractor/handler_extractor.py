@@ -12,8 +12,8 @@ class MetadataExtractor(BaseMetadataExtractor):
         self._registry = registry
 
     def extract(self, file_path: Path) -> dict:
-        """Run all applicable handlers in priority order.
-        First valid 'date' wins. Other keys accumulate."""
+        """Run the applicable handlers in priority order until one finds a date.
+        Other keys accumulate until then."""
         extension = file_path.suffix.lower().lstrip(".")
         handlers = self._registry.get_handlers(extension)
 
@@ -32,6 +32,9 @@ class MetadataExtractor(BaseMetadataExtractor):
                 else:
                     if key not in merged:
                         merged[key] = value
+
+            if "date" in merged:
+                break  # the rest would only read the file again
 
         if "date" in merged:
             logger.debug("Extracted date %s from %s", merged["date"], file_path.name)

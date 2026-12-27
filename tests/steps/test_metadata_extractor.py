@@ -65,6 +65,14 @@ class TestMetadataExtractorDateResolution:
         result = MetadataExtractor(registry).extract(jpg_file)
         assert result["date"] == dt1
 
+    def test_the_file_is_not_read_again_once_it_has_a_date(self, registry, jpg_file):
+        class ReadsAgain(FakeDateHandler):
+            def extract_metadata(self, file_path):
+                pytest.fail("read again")
+        registry.register(FakeDateHandler(["jpg"], 10, date=datetime(2024, 1, 1)))
+        registry.register(ReadsAgain(["jpg"], 50))
+        MetadataExtractor(registry).extract(jpg_file)
+
     def test_skips_none_date_to_find_valid(self, registry, jpg_file):
         dt = datetime(2024, 1, 1)
         registry.register(FakeDateHandler(["jpg"], 10, date=None))
