@@ -354,3 +354,15 @@ def test_accuracy_is_low_when_choices_follow_no_pattern(library):
         session.mark(photo, Choice.reject if i % 2 else Choice.keep)
     session.learn()
     assert session.summary().accuracy.right < 0.75
+
+
+def test_marking_many_at_once_is_saved_and_moves_on_to_a_photo_without_a_choice(library):
+    session = ReviewSession(library, FileFinder())
+    many = [photo for photo, _ in session.ranked()][:30]
+    assert session.current in many
+    session.mark_all(many, Choice.reject)
+    assert session.choice_of(session.current) is None
+    again = ReviewSession(library, FileFinder())
+    assert set(again.chosen(Choice.reject)) == set(many)
+    again.mark_all(many[:10], None)
+    assert set(again.chosen(Choice.reject)) == set(many[10:])

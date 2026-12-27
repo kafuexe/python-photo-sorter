@@ -62,18 +62,38 @@ The score uses how a photo looks, including how blurry it is, its metadata, and 
 blank, dark and blurry (as when taken in a pocket), screenshot, document, from a messaging app, camera photo, or other. One photo in four, at a random moment, is one that
 you are unlikely to reject, so that the app keeps learning about all kinds of photos.
 
+Click the path below a photo to open the folder it is in. This also works when a photo is shown
+large from the gallery or the graph.
+
 **Gallery** shows the photos without a choice side by side, likeliest rejects first. The filter at
 its top shows the rejected, kept or skipped photos instead. A left-click
 rejects a photo, a right-click keeps it, Ctrl and a right-click skip it, and the same click again takes the choice back. A
 middle-click shows the photo larger, until the next click anywhere. Ctrl and the
 mouse wheel, or the slider, change the size of the photos.
 **Sort again** updates the order. **Select several** lets you select photos with a click, or a
-range with Shift-click, and then reject or keep them all at once.
+range with Shift-click, or all of them with **Select all**, and then reject or keep them all at once.
 
 **Similar shots**, also in the filter, puts copies, bursts and retakes of the same thing together,
 with the sharpest first. The button above each group keeps that one and rejects the others that
 have no choice yet; nothing is rejected until you click. Rejecting a photo here does not teach the
 app that you dislike photos like it.
+
+**Graph** shows the same photos as linked dots, from green (likely kept) to red (likely rejected).
+Photos with similar metadata are linked and lie together. Hold the pointer over a dot to see which
+photo it is. Drag with the right button to move, and use the mouse wheel to zoom.
+
+To choose, click a dot: the photo opens with buttons to reject, skip or keep it, and the arrow keys
+work too. For many photos at once, drag a box around dots or circles with the left button, or click
+a circle, and then click **Open in Gallery**. The gallery then shows only those photos, until you
+click **Show all photos** there.
+
+- **Photos** has one dot per photo. Links between photos you will likely keep are thicker, and a
+  photo is larger the more of them it has. Links to likely rejects make it smaller. A white ring
+  means that you chose, and gray that the chance is not known. Of a folder with more than 30,000
+  photos, it shows 30,000 picked at random. With many photos the graph is larger than the window;
+  **Show all** fits it in.
+- **Groups** has one circle per picture type and top folder, with its number of photos and average
+  chance. Click a circle to see only its photos.
 
 Nothing is removed while you choose. Only the photos you rejected yourself are affected by
 **Move rejected** and **Delete rejected**; deleting asks first and is permanent.

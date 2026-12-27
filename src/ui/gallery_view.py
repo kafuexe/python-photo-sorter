@@ -55,6 +55,7 @@ class GalleryView(ctk.CTkFrame):
         self._type_of = type_of
         self._on_mark = on_mark
         self._photos: list[tuple[Photo, float | None]] = []
+        self._only: set[Photo] | None = None  # when showing a part picked elsewhere
         # With similar shots, each group starts a new row under a header.
         self._groups: list[SimilarShots] = []
         self._starts = [0]  # the place of the first photo of each group
@@ -106,8 +107,12 @@ class GalleryView(ctk.CTkFrame):
         self._reject_button = ctk.CTkButton(
             top, width=90, fg_color=ERROR, hover_color="#c24431", text_color="#ffffff",
             command=lambda: self.mark_selected(Choice.reject))
+        self._select_all_button = ctk.CTkButton(top, text="Select all", width=80,
+                                                command=self.select_all, **plain)
+        self._everything_button = ctk.CTkButton(top, text="Show all photos", width=120,
+                                                command=lambda: self.show_only(None), **plain)
         self._sort_button.pack(side=tk.RIGHT)
-        self._select_button.pack(side=tk.RIGHT, padx=8)
+        self._select_button.pack(side=tk.RIGHT, padx=(8, 0))
         self._note = ctk.CTkLabel(top, text="", text_color=FG_DIM, font=ctk.CTkFont(size=12))
         self._note.pack(side=tk.LEFT)
 
@@ -130,13 +135,25 @@ class GalleryView(ctk.CTkFrame):
         self._canvas.bind("<Button-4>", lambda _: self._wheel(-1))  # Linux
         self._canvas.bind("<Button-5>", lambda _: self._wheel(1))
 
+    def show_only(self, photos: list[Photo] | None) -> None:
+        """Show just these photos, or everything again. The filter works within them."""
+        self._only = None if photos is None else set(photos)
+        self._filter.set(next(iter(FILTERS)))
+        if photos is None:
+            self._everything_button.pack_forget()
+        else:
+            self._everything_button.pack(side=tk.RIGHT, before=self._select_button, padx=8)
+        self.reload()
+
     def reload(self) -> None:
         """Show the photos that fit the filter now, sorted by the newest chances."""
         self._groups, self._starts = [], [0]
         self._thinned.clear()
         choice = FILTERS.get(self._filter.get())
         if self._shows_similar:
-            self._groups = self._get_similar()
+            # A group that is only partly picked is still shown whole, to compare its photos.
+            self._groups = [group for group in self._get_similar()
+                            if self._only is None or not self._only.isdisjoint(group.photos)]
             self._photos = [(photo, None) for group in self._groups for photo in group.photos]
             for group in self._groups[:-1]:
                 self._starts.append(self._starts[-1] + len(group.photos))
@@ -144,6 +161,8 @@ class GalleryView(ctk.CTkFrame):
             self._photos = self._get_ranked()
         else:
             self._photos = [(photo, None) for photo in self._get_chosen(choice)]
+        if self._only is not None and not self._shows_similar:
+            self._photos = [item for item in self._photos if item[0] in self._only]
         self._selected.clear()
         self._range_start = 0
         self._show_toolbar()
@@ -184,6 +203,8 @@ class GalleryView(ctk.CTkFrame):
             note = "Not sorted yet."
         else:
             note = "Likeliest first."
+        if self._only is not None:
+            note = f"{len(self._photos):,} of the {len(self._only):,} picked.  {note}"
         self._note.configure(text=f"{note}  Left: reject.  Right: keep.  Ctrl+right: skip.  "
                                   "Again: undo.  Middle: enlarge.")
 
@@ -196,13 +217,20 @@ class GalleryView(ctk.CTkFrame):
         self._range_start = 0
         if self._selecting:
             self._select_button.configure(text="Done", fg_color=ACCENT, hover_color=ACCENT_HOVER)
-            self._keep_button.pack(side=tk.RIGHT, before=self._note)
+            self._keep_button.pack(side=tk.RIGHT, before=self._note, padx=(8, 0))
             self._reject_button.pack(side=tk.RIGHT, padx=8, before=self._note)
+            self._select_all_button.pack(side=tk.RIGHT, before=self._note)
         else:
             self._select_button.configure(text="Select several", fg_color=BG_INPUT,
                                           hover_color=BORDER)
             self._keep_button.pack_forget()
             self._reject_button.pack_forget()
+            self._select_all_button.pack_forget()
+        self._show_toolbar()
+        self.draw()
+
+    def select_all(self) -> None:
+        self._selected = {photo for photo, _ in self._photos}
         self._show_toolbar()
         self.draw()
 
@@ -524,4 +552,4 @@ class GalleryView(ctk.CTkFrame):
             return
         photo = self._photos[place][0]
         self._large = self._pool.submit(lambda: open_picture(photo.path, LARGE_SIDE)[0])
-        LargePreview(self.winfo_toplevel(), self._large, self._loaded_picture(photo), photo.key)
+        LargePreview(self.winfo_toplevel(), self._large, self._loaded_picture(photo), photo)
