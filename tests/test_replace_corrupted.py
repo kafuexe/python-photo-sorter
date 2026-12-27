@@ -180,3 +180,24 @@ def test_empty_files_without_a_good_copy_are_reported(library, service, config, 
 
     settings.replace_corrupted = False
     assert service.process(settings)[1].still_empty == []
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("bad", [b"", bytes(5000), CUT_OFF], ids=["empty", "zeros", "cut off"])
+@pytest.mark.parametrize("good_first", [True, False])
+def test_a_corrupted_twin_in_another_source_does_not_matter(library, sort, bad, good_first, dry_run):
+    library.add(b"")
+    copies = [GOOD, bad] if good_first else [bad, GOOD]
+    results = sort(*copies, dry_run=dry_run)
+    good, twin = results if good_first else reversed(results)
+    assert good.replaced_corrupted
+    assert good.destination == library.root / "2019" / f"{NAME}.jpg"
+    assert twin.status.value == "skipped"
+    if not dry_run:
+        assert library.files() == {f"2019/{NAME}.jpg": GOOD}
+
+
+def test_an_empty_photo_is_not_sorted_to_a_new_place(library, sort):
+    [result] = sort(b"")
+    assert result.status.value == "skipped"
+    assert library.files() == {}

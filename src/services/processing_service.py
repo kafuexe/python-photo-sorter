@@ -274,6 +274,8 @@ class ProcessingService:
         The destination is None when the photo should stay in its source folder.
         """
         # A dry run changes nothing, so it may go by a quick look.
+        if config.replace_corrupted and file_path.stat().st_size == 0:
+            return None, False  # would only add another file to replace
         same = looks_same if config.dry_run else same_content
         for candidate in numbered_names(destination):
             claimed_by = claimed_dests.get(os.path.normcase(candidate))
@@ -287,6 +289,8 @@ class ProcessingService:
                 return candidate, True
             if config.same_name == SKIP or same_photo(file_path, holder):
                 return None, False
+            if config.replace_corrupted and is_corrupted(file_path):
+                return None, False  # not worth a number next to another file
 
         if candidate == destination or config.same_name != ASK or config.dry_run or not on_conflict:
             return candidate, False
