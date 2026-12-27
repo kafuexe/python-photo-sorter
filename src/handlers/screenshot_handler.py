@@ -7,8 +7,14 @@ from .base import BaseHandler
 
 logger = logging.getLogger(__name__)
 
-_SCREENSHOT_RE = re.compile(
+# Android: Screenshot_20240615-143022
+_ANDROID_RE = re.compile(
     r"^Screenshot_(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})",
+    re.IGNORECASE,
+)
+# Windows Snipping Tool: Screenshot 2025-06-18 152920
+_WINDOWS_RE = re.compile(
+    r"^Screenshot (\d{4})-(\d{2})-(\d{2}) (\d{2})(\d{2})(\d{2})",
     re.IGNORECASE,
 )
 
@@ -21,7 +27,7 @@ class ScreenshotHandler(BaseHandler):
         return 10
 
     def extract_metadata(self, file_path: Path) -> dict:
-        match = _SCREENSHOT_RE.match(file_path.stem)
+        match = _ANDROID_RE.match(file_path.stem) or _WINDOWS_RE.match(file_path.stem)
         if not match:
             return {}
 

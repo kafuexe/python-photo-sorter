@@ -38,6 +38,9 @@ class TestScreenshotDateExtraction:
             # with suffix (no end anchor)
             ("Screenshot_20240615-143022_Chrome.png", datetime(2024, 6, 15, 14, 30, 22)),
             ("Screenshot_20240615-143022 (2).png", datetime(2024, 6, 15, 14, 30, 22)),
+            # Windows Snipping Tool
+            ("Screenshot 2025-06-18 152920.png", datetime(2025, 6, 18, 15, 29, 20)),
+            ("Screenshot 2025-06-18 152920 (2).png", datetime(2025, 6, 18, 15, 29, 20)),
         ],
         ids=lambda v: v if isinstance(v, str) else "",
     )
@@ -71,6 +74,11 @@ class TestScreenshotRejection:
             "Screenshot_20240615-250000.png",  # hour 25
             "Screenshot_20240615-146000.png",  # minute 60
             "Screenshot_20240615-143060.png",  # second 60
+            "Screenshot 2025-13-18 152920.png",  # month 13
+            "Screenshot 2025-06-18 252920.png",  # hour 25
+            # Windows name without a full time
+            "Screenshot 2025-06-18.png",
+            "Screenshot 2025-06-18 1529.png",
             # wrong separators
             "Screenshot-20240615-143022.png",
             "Screenshot_2024-06-15_14-30-22.png",
