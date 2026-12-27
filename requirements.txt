@@ -1,4 +1,6 @@
 pillow>=12.0
+pi-heif>=1.0
+numpy>=2.0
 exifread>=3.0
 pyexiftool>=0.5
 pymediainfo>=6.0,<8
