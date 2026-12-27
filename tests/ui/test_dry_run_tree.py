@@ -103,3 +103,28 @@ def test_failure_to_open_is_shown(controller, tree, source, monkeypatch):
     assert len(shown) == 1
     assert source.name in shown[0]
     assert "no app for this format" in shown[0]
+
+
+def rows(tree, parent=""):
+    """Every row with its tags, by name."""
+    found = {}
+    for item in tree.get_children(parent):
+        found[tree.item(item, "text")] = set(tree.item(item, "tags"))
+        found.update(rows(tree, item))
+    return found
+
+
+def test_photos_and_videos_are_told_apart(controller, tree, tmp_path):
+    for name in ("b.MP4", "c.heic", "d.mov"):
+        controller._add_to_tree(tmp_path / "out" / "2024" / name, tmp_path / name)
+
+    assert rows(tree) == {"2024": set(), "a.jpg": {"photo"}, "b.MP4": {"video"},
+                          "c.heic": {"photo"}, "d.mov": {"video"}}
+
+
+def test_a_replacement_and_its_folders_are_marked(controller, tree, tmp_path):
+    controller._add_to_tree(tmp_path / "out" / "2024" / "b.jpg", tmp_path / "b.jpg", replaces=True)
+    controller._add_to_tree(tmp_path / "out" / "2025" / "c.jpg", tmp_path / "c.jpg")
+
+    marked = {name for name, tags in rows(tree).items() if "replaces" in tags}
+    assert marked == {"2024", "b.jpg  (replaces a corrupted file)"}

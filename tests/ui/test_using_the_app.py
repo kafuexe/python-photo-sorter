@@ -10,6 +10,7 @@ pytest.importorskip("tkinter")
 
 from src.steps import MetadataExtractor
 from src.ui import processing_controller
+from src.ui.theme import REPLACES
 from src.utils import transfer
 
 
@@ -393,6 +394,9 @@ def test_replace_corrupted_files(person, photos, corrupted):
     dry_run(person)
     assert f"2024/06/15/{JUNE}  (replaces a corrupted file)" in shown_in_preview(person)
     assert person.sees("1 replacing corrupted files")
+    tree = person.app._tree_view
+    assert str(tree.tag_configure("replaces", "foreground")) == REPLACES
+    assert all(tree.tag_configure(tag, "image") for tag in ("photo", "video"))
     assert files(corrupted) == {f"2024/06/15/{JUNE}": b""}
 
     person.click("Copy Files")

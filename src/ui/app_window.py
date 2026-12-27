@@ -15,14 +15,15 @@ from ..handlers.registry import HandlerRegistry
 from ..steps.file_finder import BaseFileFinder
 from ..utils.transfer import PARTIAL_SUFFIX
 from .theme import (BG, BG_SURFACE, BG_INPUT, FG, FG_DIM, FG_HEADING,
-                    ACCENT, ACCENT_HOVER, SUCCESS, BORDER)
+                    ACCENT, ACCENT_HOVER, SUCCESS, BORDER, REPLACES)
+from .file_icons import photo_icon, video_icon
 from .format_help_window import show_format_help
 from .ignore_window import show_ignore_window
 from .widgets.directory_entry import DirectoryEntry
 from .widgets.file_type_selector import FileTypeSelector
 from .widgets.source_selector import SourceSelector
 from .file_counter import FileCounter
-from .processing_controller import ProcessingController
+from .processing_controller import PHOTO_TAG, REPLACES_TAG, VIDEO_TAG, ProcessingController
 from .review_window import ReviewWindow
 from .view_mode import ViewMode
 
@@ -274,6 +275,10 @@ class AppWindow(ctk.CTk):
 
         self._tree_view = ttk.Treeview(self._tree_frame, show="tree", selectmode="none")
         self._tree_view.grid(row=0, column=0, sticky=tk.NSEW, padx=12, pady=(8, 4))
+        self._file_icons = {PHOTO_TAG: photo_icon(self), VIDEO_TAG: video_icon(self)}
+        for tag, icon in self._file_icons.items():
+            self._tree_view.tag_configure(tag, image=icon)
+        self._tree_view.tag_configure(REPLACES_TAG, foreground=REPLACES)
 
         tree_scroll = ttk.Scrollbar(self._tree_frame, orient=tk.VERTICAL, command=self._tree_view.yview)
         tree_scroll.grid(row=0, column=1, sticky=tk.NS, pady=(8, 4))

@@ -19,6 +19,7 @@ from ..utils.format_utils import format_duration
 from ..utils.ignore_rules import IgnoreRules
 from ..utils.open_file import open_with_default_app
 from .name_conflict_window import NameConflictWindow
+from .widgets.file_type_selector import VIDEO_EXTENSIONS
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +27,11 @@ logger = logging.getLogger(__name__)
 REDRAW_INTERVAL_MS = 100
 
 MAX_FAILURES_SHOWN = 5
+
+# How a row in the dry run list looks. The window gives each its icon or color.
+PHOTO_TAG = "photo"
+VIDEO_TAG = "video"
+REPLACES_TAG = "replaces"
 
 
 class ProcessingController:
@@ -447,16 +453,24 @@ class ProcessingController:
             current_path = "/".join(parts[: i + 1])
             if current_path not in self._tree_nodes:
                 is_file = i == len(parts) - 1
+                tags = []
+                if is_file:
+                    is_video = dest.suffix[1:].lower() in VIDEO_EXTENSIONS
+                    tags.append(VIDEO_TAG if is_video else PHOTO_TAG)
                 node_id = self._tree_view.insert(
                     parent_id,
                     "end",
                     text=f"{part}  (replaces a corrupted file)" if is_file and replaces else part,
                     open=False,  # Start collapsed
+                    tags=tags,
                 )
                 self._tree_nodes[current_path] = node_id
                 if is_file:
                     self._tree_sources[node_id] = source
             parent_id = self._tree_nodes[current_path]
+            if replaces:  # the folders too, as they start collapsed
+                self._tree_view.item(
+                    parent_id, tags=(*self._tree_view.item(parent_id, "tags"), REPLACES_TAG))
 
     def _on_tree_double_click(self, event: tk.Event) -> None:
         """Open the double-clicked picture; folders keep their expand/collapse."""
