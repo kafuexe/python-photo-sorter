@@ -1,6 +1,7 @@
 import logging
 from pathlib import Path
 
+from ...handlers.empty_date import is_empty_date
 from ...handlers.registry import HandlerRegistry
 from .base import BaseMetadataExtractor
 
@@ -24,6 +25,10 @@ class MetadataExtractor(BaseMetadataExtractor):
             except Exception:
                 logger.debug("Handler %s failed for %s", type(handler).__name__, file_path)
                 continue
+
+            date = result.get("date")
+            if date is not None and is_empty_date(date):
+                continue  # any other date is better, and this one alone is no date
 
             for key, value in result.items():
                 if key == "date":

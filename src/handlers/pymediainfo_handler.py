@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .base import BaseHandler
+from .empty_date import is_empty_date
 
 logger = logging.getLogger(__name__)
 
@@ -16,8 +17,8 @@ _DATE_FIELDS = (
     "recorded_date",  # AVI, MKV; may be a date alone
     "mastered_date",  # AVI (Canon)
 )
-# What an empty (zero) timestamp reads as: MP4 and MOV count from 1904, others from 1970.
-_EMPTY_DATES = ("1970-01-01", "1904-01-01")
+# MP4 and MOV timestamps count from 1904, so an empty (zero) one can read as this day.
+_EMPTY_MP4_DATE = "1904-01-01"
 
 
 class PyMediaInfoHandler(BaseHandler):
@@ -89,7 +90,7 @@ class PyMediaInfoHandler(BaseHandler):
         text = date_str.strip()
         is_utc = text.startswith("UTC ") or text.endswith((" UTC", "Z"))
         text = text.removeprefix("UTC ").strip()[:19].replace("T", " ")
-        if text.startswith(_EMPTY_DATES):
+        if text.startswith(_EMPTY_MP4_DATE):
             return None
 
         for date_format in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
@@ -99,6 +100,9 @@ class PyMediaInfoHandler(BaseHandler):
             except ValueError:
                 continue
         else:
+            return None
+
+        if is_empty_date(date):
             return None
 
         if is_utc:

@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .base import BaseHandler
+from .empty_date import is_empty_date
 
 logger = logging.getLogger(__name__)
 
@@ -33,9 +34,11 @@ class Jp2Handler(BaseHandler):
             if match:
                 try:
                     # A date with an offset is kept as written, like Apple video dates.
-                    return {"date": datetime.fromisoformat(match[1].decode())}
+                    date = datetime.fromisoformat(match[1].decode())
                 except ValueError:
                     continue
+                if not is_empty_date(date):
+                    return {"date": date}
         return {}
 
     @staticmethod
