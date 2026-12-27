@@ -8,7 +8,7 @@ from tkinter import ttk
 
 from src.models.file_result import FileResult, FileStatus
 from src.ui import processing_controller
-from src.ui.processing_controller import ProcessingController
+from src.ui.processing_controller import REPLACES_TAG, STILL_EMPTY_TAG, ProcessingController
 
 WIDGETS = ("btn_move", "btn_copy", "btn_dry_run", "progress_frame", "progress_bar",
            "progress_label", "timing_label", "breakdown_label", "current_file_label",
@@ -123,8 +123,20 @@ def test_photos_and_videos_are_told_apart(controller, tree, tmp_path):
 
 
 def test_a_replacement_and_its_folders_are_marked(controller, tree, tmp_path):
-    controller._add_to_tree(tmp_path / "out" / "2024" / "b.jpg", tmp_path / "b.jpg", replaces=True)
+    controller._add_to_tree(tmp_path / "out" / "2024" / "b.jpg", tmp_path / "b.jpg", REPLACES_TAG)
     controller._add_to_tree(tmp_path / "out" / "2025" / "c.jpg", tmp_path / "c.jpg")
 
     marked = {name for name, tags in rows(tree).items() if "replaces" in tags}
     assert marked == {"2024", "b.jpg  (replaces a corrupted file)"}
+
+
+def test_empty_files_without_a_good_copy_are_listed(controller, tree, tmp_path):
+    controller._add_to_tree(tmp_path / "out" / "2024" / "b.jpg", tmp_path / "b.jpg", REPLACES_TAG)
+    for folder in ("2024", "2025"):
+        path = tmp_path / "out" / folder / "c.jpg"
+        controller._add_to_tree(path, path, STILL_EMPTY_TAG)
+
+    found = rows(tree)
+    assert found["c.jpg  (empty, no good copy found)"] == {"photo", STILL_EMPTY_TAG}
+    assert found["2024"] == {REPLACES_TAG}  # a replacement shows over an empty file
+    assert found["2025"] == {STILL_EMPTY_TAG}

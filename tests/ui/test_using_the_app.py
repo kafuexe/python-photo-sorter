@@ -553,3 +553,19 @@ def test_a_wrong_pattern_blocks_sorting_until_it_is_removed(person, photos, sort
     person.click("Copy Files")
     finish(person)
     assert files(sorted_folder) == SORTED
+
+
+def test_empty_files_without_a_good_copy_are_shown(person, photos, corrupted):
+    lost = "2019/09/06/IMG-20190906-WA0000.jpg"
+    (corrupted / lost).parent.mkdir(parents=True)
+    (corrupted / lost).write_bytes(b"")
+    pick_folders(person, photos, corrupted)
+    person.click("Advanced")
+    person.click("Replace corrupted files with a good copy")
+
+    dry_run(person)
+    assert f"{lost}  (empty, no good copy found)" in shown_in_preview(person)
+    assert person.sees("1 empty files without a good copy")
+
+    person.click("Copy Files")
+    assert "1 empty files have no good copy in the sources." in finish(person)[1]

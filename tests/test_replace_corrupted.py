@@ -44,22 +44,35 @@ def library(tmp_path):
 
 
 @pytest.fixture
-def sort(tmp_path, library):
-    def run(*copies, name=f"{NAME}.jpg", **overrides):
+def service():
+    registry = HandlerRegistry()
+    registry.register(WhatsAppHandler())
+    return ProcessingService(FileFinder(), MetadataExtractor(registry),
+                             DestinationResolver(), FileExecutor())
+
+
+@pytest.fixture
+def config(tmp_path, library):
+    """Settings with one source folder for each dict of files."""
+    def make(*sources, **overrides):
         folders = []
-        for i, content in enumerate(copies):
+        for i, files in enumerate(sources):
             folder = tmp_path / f"source{i}"
             folder.mkdir(exist_ok=True)
-            (folder / name).write_bytes(content)
+            for name, content in files.items():
+                (folder / name).write_bytes(content)
             folders.append(folder)
-        registry = HandlerRegistry()
-        registry.register(WhatsAppHandler())
-        service = ProcessingService(FileFinder(), MetadataExtractor(registry),
-                                    DestinationResolver(), FileExecutor())
         settings = {"same_name": "number", "replace_corrupted": True, **overrides}
-        config = ProcessingConfig(input_dir=folders[0], input_dirs=folders, output_dir=library.root,
-                                  date_format="%Y", selected_extensions=["jpg", "mp4"], **settings)
-        return service.process(config, on_conflict=lambda _: pytest.fail("asked"))[0]
+        return ProcessingConfig(input_dir=folders[0], input_dirs=folders, output_dir=library.root,
+                                date_format="%Y", selected_extensions=["jpg", "mp4"], **settings)
+    return make
+
+
+@pytest.fixture
+def sort(service, config):
+    def run(*copies, name=f"{NAME}.jpg", **overrides):
+        settings = config(*({name: content} for content in copies), **overrides)
+        return service.process(settings, on_conflict=lambda _: pytest.fail("asked"))[0]
     return run
 
 
@@ -152,3 +165,29 @@ def test_a_failed_copy_leaves_the_damaged_file(library, sort):
     assert result.status.value == "error"
     assert not result.replaced_corrupted
     assert library.files() == {f"2019/{NAME}.jpg": CUT_OFF}
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_empty_files_without_a_good_copy_are_reported(library, service, config, dry_run):
+    library.add(b"")
+    library.add(b"", "IMG-20190906-WA0000.jpg")  # only an empty copy in the source
+    library.add(b"", "notes.txt")
+    library.add(CUT_OFF, "IMG-20190906-WA0001.jpg")
+    settings = config({f"{NAME}.jpg": GOOD, "IMG-20190906-WA0000.jpg": b""}, dry_run=dry_run)
+
+    _, stats = service.process(settings)
+    assert stats.still_empty == [library.root / "2019" / "IMG-20190906-WA0000.jpg"]
+
+    settings.replace_corrupted = False
+    assert service.process(settings)[1].still_empty == []
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("action", ["copy", "move"])
+def test_the_same_picture_with_other_metadata_is_skipped(library, sort, tmp_path, action, dry_run):
+    library.add(GOOD)
+    tagged = GOOD[:2] + b"\xff\xe1\x00\x08Exif\0\0" + GOOD[2:]
+    [result] = sort(tagged, action=action, dry_run=dry_run)
+    assert result.status.value == "skipped"
+    assert library.files() == {f"2019/{NAME}.jpg": GOOD}
+    assert (tmp_path / "source0" / f"{NAME}.jpg").read_bytes() == tagged  # nothing is lost

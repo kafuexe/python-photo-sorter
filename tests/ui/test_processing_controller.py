@@ -105,7 +105,7 @@ def test_every_file_is_added_to_the_preview(controller):
 
 def test_a_waiting_redraw_does_not_replace_the_final_status(controller, window):
     controller._on_progress_dry(sorted_file(0))
-    controller._on_complete_dry([sorted_file(0)], stats=MagicMock(folder_counts={}))
+    controller._on_complete_dry([sorted_file(0)], stats=MagicMock(folder_counts={}, still_empty=[]))
     window.run_pending()
 
     controller._status_var.set.assert_called_once()
@@ -115,9 +115,9 @@ def test_a_waiting_redraw_does_not_replace_the_final_status(controller, window):
 def test_the_summary_counts_replaced_files_only_when_there_are_some(controller):
     replaced = sorted_file(0)
     replaced.replaced_corrupted = True
-    controller._on_complete_dry([sorted_file(1)], stats=MagicMock(folder_counts={}))
+    controller._on_complete_dry([sorted_file(1)], stats=MagicMock(folder_counts={}, still_empty=[]))
     assert "corrupted" not in label_text(controller._tree_summary_label)
-    controller._on_complete_dry([replaced, sorted_file(1)], stats=MagicMock(folder_counts={}))
+    controller._on_complete_dry([replaced, sorted_file(1)], stats=MagicMock(folder_counts={}, still_empty=[]))
     assert "1 replacing corrupted files" in label_text(controller._tree_summary_label)
 
 

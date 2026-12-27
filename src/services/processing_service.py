@@ -17,6 +17,8 @@ from ..steps.destination_resolver import BaseDestinationResolver
 from ..steps.file_executor import BaseFileExecutor
 from ..utils.corrupted import is_blank, is_corrupted
 from ..utils.file_names import looks_same, numbered_names, same_content
+from ..utils.jpeg import same_picture
+from ..utils.list_files import list_files
 from ..utils.timing import timed, TimingStats
 
 logger = logging.getLogger(__name__)
@@ -99,6 +101,9 @@ class ProcessingService:
                 if pool:
                     pool.shutdown(cancel_futures=True)
 
+            if config.replace_corrupted:
+                stats.still_empty = self._still_empty(config, results, cancel_event)
+
         _, stats.total = timed(run_pipeline)
         stats.file_count = len(results)
 
@@ -154,6 +159,20 @@ class ProcessingService:
                 files.append(path)
             searched.append(root)
         return files
+
+    @staticmethod
+    def _still_empty(config: ProcessingConfig, results: list[FileResult],
+                     cancel_event) -> list[Path]:
+        """The empty files in the output folder that no good copy was found for."""
+        def is_cancelled() -> bool:
+            return cancel_event is not None and cancel_event.is_set()
+
+        suffixes = {f".{extension.lower().lstrip('.')}" for extension in config.selected_extensions}
+        empty = list(list_files(config.output_dir, suffixes, is_cancelled, only_empty=True))
+        if is_cancelled():
+            return []  # the good copies may be among the files that were not reached
+        filled = {os.path.normcase(r.destination) for r in results if r.replaced_corrupted}
+        return sorted(path for path in empty if os.path.normcase(path) not in filled)
 
     def _reads(self, file_paths, pool) -> Iterator[tuple]:
         """Yield (path, read) in order; read() returns (metadata, seconds spent reading).
@@ -261,7 +280,7 @@ class ProcessingService:
             holder = claimed_by or (candidate if candidate.exists() else None)
             if holder is None:
                 break
-            if same(file_path, holder):
+            if same(file_path, holder) or same_picture(file_path, holder):
                 return None, False
             if (config.replace_corrupted and not claimed_by and candidate.is_file()
                     and is_corrupted(candidate) and not is_corrupted(file_path)):

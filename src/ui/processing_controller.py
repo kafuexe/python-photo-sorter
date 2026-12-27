@@ -32,6 +32,9 @@ MAX_FAILURES_SHOWN = 5
 PHOTO_TAG = "photo"
 VIDEO_TAG = "video"
 REPLACES_TAG = "replaces"
+STILL_EMPTY_TAG = "still empty"
+
+NOTES = {REPLACES_TAG: "replaces a corrupted file", STILL_EMPTY_TAG: "empty, no good copy found"}
 
 
 class ProcessingController:
@@ -434,10 +437,14 @@ class ProcessingController:
 
         # Add to tree view if there's a destination
         if result.destination:
-            self._add_to_tree(result.destination, result.source, result.replaced_corrupted)
+            self._add_to_tree(result.destination, result.source,
+                              REPLACES_TAG if result.replaced_corrupted else None)
 
-    def _add_to_tree(self, dest: Path, source: Path, replaces: bool = False) -> None:
-        """Add a destination path to the tree view, remembering its source file."""
+    def _add_to_tree(self, dest: Path, source: Path, mark: str | None = None) -> None:
+        """Add a destination path to the tree view, remembering its source file.
+
+        mark is one of NOTES. The folders get its color too, as they start collapsed.
+        """
         output_dir = Path(self._get_output_dir())
         try:
             rel_path = dest.relative_to(output_dir)
@@ -460,7 +467,7 @@ class ProcessingController:
                 node_id = self._tree_view.insert(
                     parent_id,
                     "end",
-                    text=f"{part}  (replaces a corrupted file)" if is_file and replaces else part,
+                    text=f"{part}  ({NOTES[mark]})" if is_file and mark else part,
                     open=False,  # Start collapsed
                     tags=tags,
                 )
@@ -468,9 +475,14 @@ class ProcessingController:
                 if is_file:
                     self._tree_sources[node_id] = source
             parent_id = self._tree_nodes[current_path]
-            if replaces:  # the folders too, as they start collapsed
-                self._tree_view.item(
-                    parent_id, tags=(*self._tree_view.item(parent_id, "tags"), REPLACES_TAG))
+            if mark:
+                self._mark(parent_id, mark, is_folder=i < len(parts) - 1)
+
+    def _mark(self, row: str, mark: str, is_folder: bool) -> None:
+        tags = self._tree_view.item(row, "tags")
+        if is_folder and any(tag in NOTES for tag in tags):
+            return  # the first mark stays: a replacement shows over an empty file
+        self._tree_view.item(row, tags=(*tags, mark))
 
     def _on_tree_double_click(self, event: tk.Event) -> None:
         """Open the double-clicked picture; folders keep their expand/collapse."""
@@ -522,6 +534,10 @@ class ProcessingController:
         replaced = sum(1 for r in results if r.replaced_corrupted)
         if replaced:
             summary += f", {replaced} replacing corrupted files"
+        if stats.still_empty:
+            summary += f", {len(stats.still_empty)} empty files without a good copy"
+            for path in stats.still_empty:
+                self._add_to_tree(path, path, STILL_EMPTY_TAG)
         self._tree_summary_label.configure(text=summary)
 
         if self._cancel_event.is_set():
@@ -547,6 +563,8 @@ class ProcessingController:
         replaced = sum(1 for r in results if r.replaced_corrupted)
         if replaced:
             summary += f" Replaced {replaced} corrupted files."
+        if stats.still_empty:
+            summary += f" {len(stats.still_empty)} empty files have no good copy in the sources."
         self._status_var.set(summary)
         logger.info(summary)
 

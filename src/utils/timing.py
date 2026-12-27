@@ -1,5 +1,6 @@
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable, TypeVar
 
 T = TypeVar("T")
@@ -22,6 +23,7 @@ class TimingStats:
     total: float = 0.0
     file_count: int = 0
     folder_counts: dict[str, int] = field(default_factory=dict)  # of the sources searched in full
+    still_empty: list[Path] = field(default_factory=list)  # sorted files without a good copy
     _per_file: list[dict] = field(default_factory=list)
 
     def record(self, file: str, extract: float, resolve: float, execute: float) -> None:

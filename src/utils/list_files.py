@@ -9,12 +9,14 @@ logger = logging.getLogger(__name__)
 
 def list_files(root: Path, suffixes: set[str],
                is_cancelled: Callable[[], bool] = lambda: False,
-               on_folder: Callable[[float], None] = lambda _: None) -> Iterator[Path]:
+               on_folder: Callable[[float], None] = lambda _: None,
+               only_empty: bool = False) -> Iterator[Path]:
     """Yield the files at any depth whose suffix, in lower case, is in suffixes.
 
     The system reports a file's type along with its name. Using that saves a request to
     the drive for every file, which rglob() with is_file() does make.
-    A folder that cannot be read is logged and left out.
+    A folder that cannot be read is logged and left out. With only_empty, files that hold
+    any data are left out too; on Windows their size comes with their name.
 
     on_folder is called after each folder with the fraction that is done, from 0 to 1.
     The number of folders is not known ahead, so each folder counts for an equal part of
@@ -35,7 +37,8 @@ def list_files(root: Path, suffixes: set[str],
                             if not _leads_back(entry):
                                 subfolders.append(entry.path)
                         elif os.path.splitext(entry.name)[1].lower() in suffixes and entry.is_file():
-                            yield Path(entry.path)
+                            if not only_empty or _is_empty(entry):
+                                yield Path(entry.path)
                     except OSError as e:
                         logger.warning("Left out %s: %s", entry.path, e)
         except OSError as e:
@@ -44,6 +47,11 @@ def list_files(root: Path, suffixes: set[str],
         folders += [(subfolder, part) for subfolder in subfolders]
         done += part
         on_folder(done if folders else 1.0)
+
+
+def _is_empty(entry: os.DirEntry) -> bool:
+    # The size in a Windows folder listing can be out of date, so ask the file itself.
+    return entry.stat().st_size == 0 and os.stat(entry.path).st_size == 0
 
 
 def _leads_back(entry: os.DirEntry) -> bool:
