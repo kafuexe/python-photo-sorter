@@ -1,12 +1,21 @@
 """Copy and move files so that a photo is never lost or left half written."""
+import logging
 import os
 import shutil
 import stat
+import time
 import zlib
 from pathlib import Path
 
+logger = logging.getLogger(__name__)
+
 CHUNK_SIZE = 1024 * 1024
 PARTIAL_SUFFIX = ".photosorter-part"
+
+# On Windows an antivirus or a search indexer often opens a new file for a moment, and
+# then nobody can rename or remove it: access denied, sharing violation, lock violation.
+IN_USE_ERRORS = {5, 32, 33}
+RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.5)  # seconds, about 3 in all
 
 
 class CopyCheckError(OSError):
@@ -49,13 +58,16 @@ def _checked_copy(source: Path, dest: Path, flush: bool) -> None:
     partial = dest.with_name(dest.name + PARTIAL_SUFFIX)
     try:
         written = _write_copy(source, partial, flush)
-        if _size_and_checksum(partial) != written:
+        if _when_free(_size_and_checksum, partial) != written:
             raise CopyCheckError(f"The copy of {source.name} did not match the original")
-        shutil.copystat(source, partial)
-        os.replace(partial, dest)
+        _when_free(shutil.copystat, source, partial)
+        _when_free(os.replace, partial, dest)
     except BaseException:
-        if partial.exists():
-            _remove(partial)
+        try:
+            if partial.exists():
+                _remove(partial)
+        except OSError as e:  # must not hide why the copy failed
+            logger.warning("Could not remove the unfinished copy %s: %s", partial, e)
         raise
 
 
@@ -89,7 +101,23 @@ def _size_and_checksum(path: Path) -> tuple[int, int]:
     return size, checksum
 
 
+def _when_free(action, *args):
+    """Do something with a file, trying again for a moment while another program has it open."""
+    for delay in RETRY_DELAYS:
+        try:
+            return action(*args)
+        except OSError as e:
+            if getattr(e, "winerror", None) not in IN_USE_ERRORS:
+                raise
+            time.sleep(delay)
+    return action(*args)
+
+
 def _remove(path: Path) -> None:
+    _when_free(_remove_once, path)
+
+
+def _remove_once(path: Path) -> None:
     try:
         path.unlink()
     except PermissionError:
