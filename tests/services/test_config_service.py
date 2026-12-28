@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -31,6 +32,16 @@ class TestConfigServiceLoad:
 
         config = ConfigService(config_path=path).load()
         assert config["date_format"] == "%Y/%m/%d"
+
+    def test_broken_date_format_from_old_installers_is_replaced(self, tmp_path):
+        path = tmp_path / "config.json"
+        path.write_text(json.dumps({"date_format": "%%d%%m%%Y"}))
+        assert ConfigService(config_path=path).load()["date_format"] == "%Y/%m/%d"
+
+    @pytest.mark.parametrize("file", [".github/workflows/build.yml", "installer.iss"])
+    def test_the_installer_ships_no_settings_of_its_own(self, file):
+        root = Path(__file__).resolve().parents[2]
+        assert "config.json" not in (root / file).read_text(encoding="utf-8")
 
 
 class TestConfigServiceSave:
@@ -82,3 +93,9 @@ class TestConfigServiceErrors:
         config = ConfigService(config_path=path).load()
         assert config["custom_plugin_key"] == "hello"
         assert config["date_format"] == "%Y/%m/%d"  # defaults still merged
+
+
+def test_ignore_patterns_start_empty_and_are_not_shared(tmp_path):
+    service = ConfigService(tmp_path / "config.json")
+    service.load()["ignore_patterns"].append("^IMG")
+    assert service.load()["ignore_patterns"] == []

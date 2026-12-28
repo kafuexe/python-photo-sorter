@@ -17,6 +17,7 @@ from PIL.ExifTags import Base as ExifBase
 
 from src.handlers.datestamp_handler import DatestampHandler
 from src.handlers.exifread_handler import ExifReadHandler
+from src.handlers.filename_date_handler import FilenameDateHandler
 from src.handlers.pillow_exif_handler import PillowExifHandler
 from src.handlers.pixel_handler import PixelHandler
 from src.handlers.pymediainfo_handler import PyMediaInfoHandler
@@ -63,7 +64,7 @@ def build_service() -> ProcessingService:
     for handler in (
         PillowExifHandler, ExifReadHandler, WhatsAppHandler, SamsungHandler,
         PixelHandler, TelegramHandler, ScreenshotHandler, DatestampHandler,
-        PyMediaInfoHandler,
+        PyMediaInfoHandler, FilenameDateHandler,
     ):
         registry.register(handler())
     return ProcessingService(

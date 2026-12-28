@@ -21,6 +21,8 @@ def _format_result(r: FileResult) -> str:
     status = str(r.status.value).upper()
     dest = str(r.destination) if r.destination else "-"
     line = f"  [{status:>7}]  {r.source}  ->  {dest}"
+    if r.replaced_corrupted:
+        line += "  (replaced a corrupted file)"
     if r.error:
         line += f"  ({r.error})"
     return line
@@ -47,12 +49,17 @@ class LogService:
         self._writeln(f"Date: {now.strftime('%Y-%m-%d %H:%M:%S')}")
         self._writeln("")
         self._writeln("=== Settings ===")
-        self._writeln(f"  Source:      {config.input_dir}")
+        for folder in config.input_dirs:
+            self._writeln(f"  Source:      {folder}")
         self._writeln(f"  Output:      {config.output_dir}")
         self._writeln(f"  Date format: {config.date_format}")
         self._writeln(f"  Action:      {config.action}")
         self._writeln(f"  Extensions:  {', '.join(sorted(config.selected_extensions))}")
         self._writeln(f"  Handle unknown: {config.handle_unknown}")
+        self._writeln(f"  Same name:   {config.same_name}")
+        self._writeln(f"  Replace corrupted: {config.replace_corrupted}")
+        for pattern in config.ignore_patterns:
+            self._writeln(f"  Ignored:     {pattern}")
         self._writeln("")
         self._writeln("=== Files ===")
         self._file.flush()
@@ -82,6 +89,12 @@ class LogService:
         self._writeln("")
 
         if stats is not None:
+            if stats.still_empty:
+                self._writeln("=== Empty files in the output without a good copy in the sources ===")
+                for path in stats.still_empty:
+                    self._writeln(f"  {path}")
+                self._writeln("")
+
             self._writeln("=== Timing ===")
             self._writeln(stats.summary())
             self._writeln("")

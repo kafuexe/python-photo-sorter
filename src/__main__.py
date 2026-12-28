@@ -4,8 +4,10 @@ import sys
 
 from .services.config_service import ConfigService
 from .handlers.registry import HandlerRegistry
+from .handlers.jp2_handler import Jp2Handler
 from .handlers.pillow_exif_handler import PillowExifHandler
 from .handlers.exifread_handler import ExifReadHandler
+from .handlers.filename_date_handler import FilenameDateHandler
 from .handlers.whatsapp_handler import WhatsAppHandler
 from .handlers.samsung_handler import SamsungHandler
 from .handlers.pixel_handler import PixelHandler
@@ -43,6 +45,8 @@ def main():
     registry.register(ScreenshotHandler())
     registry.register(DatestampHandler())
     registry.register(PyMediaInfoHandler())
+    registry.register(Jp2Handler())
+    registry.register(FilenameDateHandler())
 
     # 3. Pipeline steps
     file_finder = FileFinder()
@@ -59,7 +63,7 @@ def main():
     )
 
     # 5. UI
-    app = AppWindow(config_service, processing_service, registry)
+    app = AppWindow(config_service, processing_service, registry, file_finder)
 
     def safe_exit(*_):
         logger.info("Interrupted — saving config before exit")

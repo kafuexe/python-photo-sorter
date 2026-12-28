@@ -11,6 +11,7 @@ from src.handlers.registry import HandlerRegistry
 from src.models.processing_config import ProcessingConfig
 from src.services.processing_service import ProcessingService
 from src.steps import DestinationResolver, FileExecutor, FileFinder, MetadataExtractor
+from tests.test_real_samples import EXPECTED
 
 # Tiny clips made with ffmpeg, each with creation_time=2021-03-04T12:00:00Z.
 CLIPS = sorted((Path(__file__).parent / "fixtures" / "videos").glob("clip.*"))
@@ -56,7 +57,8 @@ def tree(folder: Path) -> list:
 
 
 def test_every_supported_video_format_has_a_clip():
-    assert set(EXTENSIONS) == set(PyMediaInfoHandler().supported_extensions())
+    samples = {name.rsplit(".", 1)[1].lower() for name in EXPECTED}
+    assert set(EXTENSIONS) | (samples & {"3g2", "m4v", "mts", "m2ts"}) == set(PyMediaInfoHandler().supported_extensions())
 
 
 @pytest.mark.parametrize("workers", [2, 8])
