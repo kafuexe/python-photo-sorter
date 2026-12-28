@@ -2,6 +2,7 @@ import tkinter as tk
 
 import pytest
 
+from src.services.config_service import DEFAULTS
 from src.ui.widgets.file_type_selector import FileTypeSelector, group_extensions
 from tests.test_real_samples import registry
 
@@ -14,6 +15,13 @@ def test_every_supported_type_is_under_its_kind():
                 "srw", "x3f"],
         "Videos": ["3g2", "3gp", "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mts", "webm",
                    "wmv"],
+    }
+
+
+def test_a_new_install_ticks_common_photos_and_every_video():
+    assert group_extensions(set(DEFAULTS["selected_extensions"])) == {
+        "Photos": ["heic", "jpeg", "jpg", "png", "tif", "tiff", "webp"],
+        "Videos": group_extensions(registry().get_all_extensions())["Videos"],
     }
 
 

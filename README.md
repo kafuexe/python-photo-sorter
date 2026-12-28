@@ -13,6 +13,7 @@ A desktop app that organizes photos and videos into date-based folders using EXI
 - Sort from a single source folder, or from a saved list of source folders
 - When different photos share a name and date, add (2), (3)... to the one from the lower source, ask, or skip it
 - Simple view by default (folders, Dry Run, Move, Copy); the **Advanced** switch at the top right shows every setting. Settings changed there still apply in the simple view, which lists them
+- A new install starts with JPG, JPEG, HEIC, PNG, WebP, TIF, TIFF and every video type ticked
 - Move or copy files; every copy is checked against the original, and a move removes the original only after that check
 - Dry run preview; double-click a file in it to open it in your default app
 - Ignore files whose name or folder matches any of a list of regular expressions
