@@ -321,9 +321,9 @@ def test_the_all_box_and_the_tabs(person):
     person.click("Advanced")
     person.click("All")
     assert person.sees("Photos 11/11")
-    person.click("Videos 3/12")
+    person.click("Videos 12/12")
     person.click(".mp4")
-    assert person.sees("Videos 2/12") and person.sees("Photos 11/11")
+    assert person.sees("Videos 11/12") and person.sees("Photos 11/11")
     person.click("RAW 0/14")
     person.click("All")
     assert person.sees("RAW 14/14")
@@ -332,10 +332,11 @@ def test_the_all_box_and_the_tabs(person):
 def test_no_file_types_is_refused(person, photos, sorted_folder):
     pick_folders(person, photos, sorted_folder)
     person.click("Advanced")
-    for tab in ("Photos 3/11", "Videos 3/12"):
-        person.click(tab)
-        person.click("All")  # ticks all
-        person.click("All")  # and then none
+    person.click("Photos 7/11")
+    person.click("All")  # ticks all
+    person.click("All")  # and then none
+    person.click("Videos 12/12")
+    person.click("All")  # all were ticked, so none
     person.click("Copy Files")
     assert person.messages == [("showerror", "Select at least one file type.")]
 
@@ -369,7 +370,7 @@ def test_settings_are_remembered(start, photos, sorted_folder):
     person = start()
     assert person.field_beside("Source:").get() == str(photos)
     assert person.field_beside("Output:").get() == str(sorted_folder)
-    assert person.sees("Photos 4/11")
+    assert person.sees("Photos 6/11")
     assert person.app._same_name.get() == "Skip"
     assert person.find("Replace corrupted files with a good copy").get()
     assert not person.find("Move unknown dates to separate folder").get()

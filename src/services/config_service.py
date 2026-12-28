@@ -16,7 +16,10 @@ DEFAULTS = {
     "source_list": [],
     "output_dir": "",
     "date_format": "%Y/%m/%d",
-    "selected_extensions": ["jpg", "png", "webp", "mov", "avi", "mp4"],
+    "selected_extensions": [
+        "jpg", "jpeg", "heic", "png", "webp", "tif", "tiff",
+        "3g2", "3gp", "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mts", "webm", "wmv",
+    ],
     "handle_unknown": True,
     "unknown_folder_name": ".unknown",
     "same_name": NUMBER,
@@ -24,6 +27,9 @@ DEFAULTS = {
     "replace_corrupted": False,
     "folder_counts": {},
 }
+
+# Installers up to 1.2.2 wrote this by mistake. It puts every photo in one folder named %d%m%Y.
+BROKEN_DATE_FORMAT = "%%d%%m%%Y"
 
 
 class ConfigService:
@@ -44,6 +50,8 @@ class ConfigService:
             with open(self._config_path, "r") as f:
                 data = json.load(f)
             merged = {**self.get_defaults(), **data}
+            if merged["date_format"] == BROKEN_DATE_FORMAT:
+                merged["date_format"] = DEFAULTS["date_format"]
             return merged
         except (json.JSONDecodeError, OSError) as e:
             logger.warning("Failed to load config: %s. Using defaults.", e)

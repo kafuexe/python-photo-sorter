@@ -23,7 +23,7 @@ def test_equal_files(compare, size):
 
 
 @pytest.mark.parametrize("other", [
-    b"", DATA[:-1], DATA + b"x", b"x" + DATA[1:], DATA[:-1] + bytes([DATA[-1] ^ 1]),
+    b"", DATA[:-1], DATA + b"x", bytes([DATA[0] ^ 1]) + DATA[1:], DATA[:-1] + bytes([DATA[-1] ^ 1]),
     DATA[:-1000] + bytes(1000), bytes(len(DATA)),
 ], ids=["empty", "shorter", "longer", "start", "end", "zeros at the end", "all zeros"])
 def test_different_files(compare, other):
